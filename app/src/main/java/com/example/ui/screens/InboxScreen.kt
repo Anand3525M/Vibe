@@ -42,23 +42,15 @@ import com.example.ui.VibeViewModel
 import com.example.ui.components.GlassCard
 import com.example.ui.components.ScreenHeader
 import com.example.ui.components.VibeAvatar
+import com.example.ui.components.VibeButton
+import com.example.ui.components.VibeButtonVariant
 import com.example.ui.components.VibeChip
 import com.example.ui.components.VibeIconButton
-
-fun Conversation.visibleDisplayName(currentUserId: String): String {
-    val fullName = counterpartFullName(currentUserId)
-    return when {
-        stage == RevealStage.STAGE_3_UNVEILED -> fullName
-        stage == RevealStage.STAGE_2_PARTIAL && !anonymous -> fullName.split(" ").firstOrNull() ?: alias
-        else -> alias
-    }
-}
 
 @Composable
 fun InboxScreen(
     state: VibeUiState,
     viewModel: VibeViewModel,
-    onOpenAbout: () -> Unit,
     onOpenConversation: (String) -> Unit,
 ) {
     val scheme = MaterialTheme.colorScheme
@@ -86,7 +78,6 @@ fun InboxScreen(
                     title = stringResource(R.string.inbox_title),
                     eyebrow = stringResource(R.string.inbox_eyebrow),
                     subtitle = stringResource(R.string.inbox_subtitle),
-                    onAbout = onOpenAbout,
                     action = {
                         VibeIconButton(
                             icon = Icons.Outlined.EditNote,
@@ -232,6 +223,26 @@ fun InboxScreen(
                             onOpenConversation(conversation.id)
                         }
                     )
+                }
+
+                if (activeList.size >= 50) {
+                    item(key = "load_more_convos") {
+                        Box(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 16.dp, vertical = 6.dp),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            VibeButton(
+                                label = "Load more conversations",
+                                variant = VibeButtonVariant.Outline,
+                                onClick = { viewModel.loadMoreConversations() },
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .testTag("load_more_convos_button")
+                            )
+                        }
+                    }
                 }
             }
         }

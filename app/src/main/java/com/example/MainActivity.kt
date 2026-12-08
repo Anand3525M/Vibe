@@ -1,12 +1,21 @@
 package com.example
 
+import android.Manifest
+import android.content.Intent
+import android.content.pm.PackageManager
 import android.graphics.Color
+import android.os.Build
 import android.os.Bundle
 import androidx.activity.ComponentActivity
 import androidx.activity.SystemBarStyle
 import androidx.activity.compose.BackHandler
+import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.core.content.ContextCompat
+import androidx.compose.runtime.LaunchedEffect
+import com.example.notifications.VibeNotificationHelper
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.tween
@@ -48,8 +57,7 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import androidx.lifecycle.viewmodel.initializer
 import androidx.lifecycle.viewmodel.viewModelFactory
-import com.example.ai.VibeAiRepository
-import com.example.ai.configureAppCheck
+import com.example.data.TelegramStorageRepository
 import com.example.data.VibeRepository
 import com.example.data.authStateFlow
 import com.example.ui.VibeViewModel
@@ -59,10 +67,8 @@ import com.example.ui.components.FloatingBottomNavigation
 import com.example.ui.components.GlassCard
 import com.example.ui.components.MainTab
 import com.example.ui.components.MeshBackground
-import com.example.ui.components.PrototypeBanner
 import com.example.ui.components.VibeButton
 import com.example.ui.components.VibeButtonVariant
-import com.example.ui.screens.AboutScreen
 import com.example.ui.screens.ConversationScreen
 import com.example.ui.screens.DiscoverScreen
 import com.example.ui.screens.HubDetailScreen
@@ -82,7 +88,6 @@ import kotlinx.serialization.Serializable
 
 @Serializable
 sealed interface AppRoute {
-    @Serializable data object About : AppRoute
     @Serializable data class PostDetail(val postId: String) : AppRoute
     @Serializable data class HubDetail(val hubId: String) : AppRoute
     @Serializable data class ConversationDetail(val conversationId: String) : AppRoute
@@ -90,11 +95,11 @@ sealed interface AppRoute {
 }
 
 class MainActivity : ComponentActivity() {
+    private val pendingRoute = mutableStateOf<AppRoute?>(null)
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-
-        // Configure Firebase App Check with launch intent before rendering UI or creating ViewModels.
-        configureAppCheck(this, intent)
+        extractPendingRoute(intent)
 
         enableEdgeToEdge(
             statusBarStyle = SystemBarStyle.dark(Color.TRANSPARENT),
@@ -102,14 +107,37 @@ class MainActivity : ComponentActivity() {
         )
         setContent {
             VibeTheme {
-                AppNavigation()
+                AppNavigation(
+                    pendingRoute = pendingRoute.value,
+                    onRouteHandled = { pendingRoute.value = null }
+                )
+            }
+        }
+    }
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        setIntent(intent)
+        extractPendingRoute(intent)
+    }
+
+    private fun extractPendingRoute(intent: Intent?) {
+        val routeType = intent?.getStringExtra(VibeNotificationHelper.EXTRA_ROUTE_TYPE)
+        val entityId = intent?.getStringExtra(VibeNotificationHelper.EXTRA_ENTITY_ID)
+        if (!routeType.isNullOrBlank() && !entityId.isNullOrBlank()) {
+            when (routeType) {
+                "conversation" -> pendingRoute.value = AppRoute.ConversationDetail(entityId)
+                "post" -> pendingRoute.value = AppRoute.PostDetail(entityId)
             }
         }
     }
 }
 
 @Composable
-fun AppNavigation() {
+fun AppNavigation(
+    pendingRoute: AppRoute? = null,
+    onRouteHandled: () -> Unit = {},
+) {
     val auth = Firebase.auth
     val currentUser by auth.authStateFlow().collectAsStateWithLifecycle(initialValue = auth.currentUser)
     val user = currentUser
@@ -132,21 +160,30 @@ fun AppNavigation() {
                         val db = FirebaseFirestore.getInstance(databaseId)
                         VibeViewModel(
                             repository = VibeRepository(db, auth),
-                            aiRepository = VibeAiRepository(),
+                            telegramStorage = TelegramStorageRepository(),
                             currentUserId = user.uid,
                             initialDisplayName = user.displayName,
                             initialEmail = user.email,
+                            appContext = app.applicationContext,
                         )
                     }
                 }
             )
-            VibeAppRoot(viewModel = viewModel)
+            VibeAppRoot(
+                viewModel = viewModel,
+                pendingRoute = pendingRoute,
+                onRouteHandled = onRouteHandled
+            )
         }
     }
 }
 
 @Composable
-fun VibeAppRoot(viewModel: VibeViewModel) {
+fun VibeAppRoot(
+    viewModel: VibeViewModel,
+    pendingRoute: AppRoute? = null,
+    onRouteHandled: () -> Unit = {},
+) {
     val state by viewModel.uiState.collectAsStateWithLifecycle()
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
@@ -155,9 +192,50 @@ fun VibeAppRoot(viewModel: VibeViewModel) {
     var activeTab by remember { mutableStateOf(MainTab.Pulse) }
     val backStack = remember { mutableStateListOf<AppRoute>() }
 
+    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+        val permissionLauncher = rememberLauncherForActivityResult(
+            contract = ActivityResultContracts.RequestPermission()
+        ) { /* Handled gracefully */ }
+
+        LaunchedEffect(state.currentUserId) {
+            if (state.currentUserId.isNotBlank()) {
+                val granted = ContextCompat.checkSelfPermission(
+                    context,
+                    Manifest.permission.POST_NOTIFICATIONS
+                ) == PackageManager.PERMISSION_GRANTED
+                if (!granted) {
+                    permissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
+                }
+            }
+        }
+    }
+
+    LaunchedEffect(pendingRoute) {
+        if (pendingRoute != null) {
+            when (pendingRoute) {
+                is AppRoute.ConversationDetail -> {
+                    activeTab = MainTab.Inbox
+                    if (backStack.none { it == pendingRoute }) {
+                        backStack.add(pendingRoute)
+                    }
+                }
+                is AppRoute.PostDetail -> {
+                    if (backStack.none { it == pendingRoute }) {
+                        backStack.add(pendingRoute)
+                    }
+                }
+                else -> {
+                    if (backStack.none { it == pendingRoute }) {
+                        backStack.add(pendingRoute)
+                    }
+                }
+            }
+            onRouteHandled()
+        }
+    }
+
     val topRoute = backStack.lastOrNull()
     val destination = when {
-        topRoute is AppRoute.About -> VibeDestination.About
         !state.finishedOnboarding -> VibeDestination.Pulse
         else -> when (activeTab) {
             MainTab.Pulse -> VibeDestination.Pulse
@@ -227,17 +305,6 @@ fun VibeAppRoot(viewModel: VibeViewModel) {
                     .fillMaxSize()
                     .statusBarsPadding()
             ) {
-                if (!state.bannerDismissed && topRoute !is AppRoute.About) {
-                    Box(modifier = Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
-                        Box(modifier = Modifier.widthIn(max = 520.dp)) {
-                            PrototypeBanner(
-                                onAbout = { backStack.add(AppRoute.About) },
-                                onDismiss = { viewModel.dismissBanner() }
-                            )
-                        }
-                    }
-                }
-
                 Box(modifier = Modifier.weight(1f).fillMaxWidth()) {
                     val screenKey: Any = when {
                         topRoute != null -> topRoute
@@ -253,19 +320,12 @@ fun VibeAppRoot(viewModel: VibeViewModel) {
                         label = "screen_transition"
                     ) { target ->
                         when (target) {
-                            is AppRoute.About -> AboutScreen(
-                                onClose = { backStack.removeLastOrNull() }
-                            )
                             is AppRoute.PostDetail -> PostDetailScreen(
                                 postId = target.postId,
                                 state = state,
                                 viewModel = viewModel,
-                                onBack = {
-                                    viewModel.clearThreadRecap()
-                                    backStack.removeLastOrNull()
-                                },
+                                onBack = { backStack.removeLastOrNull() },
                                 onOpenConversation = { convoId ->
-                                    viewModel.clearThreadRecap()
                                     activeTab = MainTab.Inbox
                                     backStack.clear()
                                     backStack.add(AppRoute.ConversationDetail(convoId))
@@ -295,17 +355,13 @@ fun VibeAppRoot(viewModel: VibeViewModel) {
                                 conversationId = target.conversationId,
                                 state = state,
                                 viewModel = viewModel,
-                                onBack = {
-                                    viewModel.clearIcebreakers()
-                                    backStack.removeLastOrNull()
-                                }
+                                onBack = { backStack.removeLastOrNull() }
                             )
                             is AppRoute.StudentProfileDetail -> MeScreen(
                                 state = state,
                                 viewModel = viewModel,
                                 viewedStudentId = target.studentId,
                                 onBack = { backStack.removeLastOrNull() },
-                                onOpenAbout = { backStack.add(AppRoute.About) },
                                 onOpenPost = { postId -> backStack.add(AppRoute.PostDetail(postId)) },
                                 onOpenConversation = { convoId ->
                                     activeTab = MainTab.Inbox
@@ -316,18 +372,15 @@ fun VibeAppRoot(viewModel: VibeViewModel) {
                             "onboarding" -> OnboardingScreen(
                                 state = state,
                                 viewModel = viewModel,
-                                onOpenAbout = { backStack.add(AppRoute.About) }
                             )
                             MainTab.Hubs -> HubsScreen(
                                 state = state,
                                 viewModel = viewModel,
-                                onOpenAbout = { backStack.add(AppRoute.About) },
                                 onOpenHub = { hubId -> backStack.add(AppRoute.HubDetail(hubId)) }
                             )
                             MainTab.Discover -> DiscoverScreen(
                                 state = state,
                                 viewModel = viewModel,
-                                onOpenAbout = { backStack.add(AppRoute.About) },
                                 onOpenConversation = { convoId ->
                                     activeTab = MainTab.Inbox
                                     backStack.clear()
@@ -337,7 +390,6 @@ fun VibeAppRoot(viewModel: VibeViewModel) {
                             MainTab.Inbox -> InboxScreen(
                                 state = state,
                                 viewModel = viewModel,
-                                onOpenAbout = { backStack.add(AppRoute.About) },
                                 onOpenConversation = { convoId -> backStack.add(AppRoute.ConversationDetail(convoId)) }
                             )
                             MainTab.Me -> MeScreen(
@@ -345,7 +397,6 @@ fun VibeAppRoot(viewModel: VibeViewModel) {
                                 viewModel = viewModel,
                                 viewedStudentId = null,
                                 onBack = { activeTab = MainTab.Pulse },
-                                onOpenAbout = { backStack.add(AppRoute.About) },
                                 onOpenPost = { postId -> backStack.add(AppRoute.PostDetail(postId)) },
                                 onOpenConversation = { convoId ->
                                     activeTab = MainTab.Inbox
@@ -356,7 +407,6 @@ fun VibeAppRoot(viewModel: VibeViewModel) {
                             else -> PulseScreen(
                                 state = state,
                                 viewModel = viewModel,
-                                onOpenAbout = { backStack.add(AppRoute.About) },
                                 onOpenMe = { activeTab = MainTab.Me },
                                 onOpenPost = { postId -> backStack.add(AppRoute.PostDetail(postId)) },
                                 onOpenProfile = { studentId ->

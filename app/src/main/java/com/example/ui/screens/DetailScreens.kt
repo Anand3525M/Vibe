@@ -1,8 +1,6 @@
 package com.example.ui.screens
 
-import android.net.Uri
 import androidx.activity.compose.BackHandler
-import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -11,7 +9,6 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -27,9 +24,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.automirrored.rounded.Reply
-import androidx.compose.material.icons.outlined.AutoAwesome
 import androidx.compose.material.icons.outlined.Block
-import androidx.compose.material.icons.outlined.Book
 import androidx.compose.material.icons.outlined.CalendarToday
 import androidx.compose.material.icons.outlined.ChatBubbleOutline
 import androidx.compose.material.icons.outlined.Close
@@ -44,12 +39,10 @@ import androidx.compose.material.icons.rounded.ArrowUpward
 import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.Favorite
 import androidx.compose.material3.AlertDialog
-import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.OutlinedTextFieldDefaults
-import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -60,15 +53,9 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.testTag
-import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
-import androidx.lifecycle.compose.collectAsStateWithLifecycle
-import coil.compose.AsyncImage
-import com.example.R
-import com.example.ai.AiUiState
 import com.example.data.PostComment
 import com.example.data.RevealStage
 import com.example.data.SeedData
@@ -153,6 +140,8 @@ fun PostDetailScreen(
     var replyTargetId by remember { mutableStateOf<String?>(null) }
     val replyRoot = post.comments.firstOrNull { it.id == replyTargetId }
 
+    val postTimeLabel = remember(post.id, post.createdAtMillis, post.time) { post.displayTimeLabel() }
+
     Column(
         modifier = Modifier
             .fillMaxSize()
@@ -163,7 +152,7 @@ fun PostDetailScreen(
         Column(modifier = Modifier.widthIn(max = 520.dp).fillMaxSize()) {
             DetailHeader(
                 title = "Conversation",
-                subtitle = "$commentCount replies · ${post.time}",
+                subtitle = "$commentCount replies · $postTimeLabel",
                 onBack = onBack,
                 action = {
                     VibeIconButton(
@@ -213,71 +202,19 @@ fun PostDetailScreen(
                                         color = scheme.onSurface
                                     )
                                     Text(
-                                        text = "${if (post.anonymous) "Masked identity" else "@${post.handle}"} · ${post.time}",
+                                        text = "${if (post.anonymous) "Masked identity" else "@${post.handle}"} · $postTimeLabel",
                                         style = MaterialTheme.typography.labelMedium,
                                         color = scheme.onSurfaceVariant
                                     )
                                 }
                             }
                             Text(text = post.body, style = MaterialTheme.typography.bodyLarge, color = scheme.onSurface)
-                            if (post.customMediaUri != null) {
-                                Box(
-                                    modifier = Modifier
-                                        .fillMaxWidth()
-                                        .height(190.dp)
-                                        .clip(RoundedCornerShape(16.dp))
-                                        .background(scheme.surfaceContainerHigh)
-                                ) {
-                                    AsyncImage(
-                                        model = Uri.parse(post.customMediaUri),
-                                        contentDescription = "Attached campus photo",
-                                        contentScale = ContentScale.Crop,
-                                        modifier = Modifier.fillMaxSize()
-                                    )
-                                }
-                            } else if (post.media != null) {
-                                val drawableRes = if (post.media == "study") R.drawable.img_campus_study else R.drawable.img_campus_showcase
-                                val caption = if (post.media == "study") "A little study circle" else "Tiny things, big ideas"
-                                val captionIcon = if (post.media == "study") Icons.Outlined.Book else Icons.Outlined.AutoAwesome
-                                Box(
-                                    modifier = Modifier
-                                        .fillMaxWidth()
-                                        .height(176.dp)
-                                        .clip(RoundedCornerShape(16.dp))
-                                        .background(scheme.surfaceContainerHigh)
-                                ) {
-                                    Image(
-                                        painter = painterResource(id = drawableRes),
-                                        contentDescription = caption,
-                                        contentScale = ContentScale.Crop,
-                                        modifier = Modifier.fillMaxSize()
-                                    )
-                                    Box(
-                                        modifier = Modifier
-                                            .fillMaxSize()
-                                            .background(vibeColors.scrim.copy(alpha = 0.65f))
-                                    )
-                                    Row(
-                                        modifier = Modifier
-                                            .align(Alignment.BottomStart)
-                                            .padding(16.dp),
-                                        verticalAlignment = Alignment.CenterVertically,
-                                        horizontalArrangement = Arrangement.spacedBy(8.dp)
-                                    ) {
-                                        Icon(
-                                            imageVector = captionIcon,
-                                            contentDescription = null,
-                                            tint = scheme.onSurface,
-                                            modifier = Modifier.size(18.dp)
-                                        )
-                                        Text(
-                                            text = caption,
-                                            style = MaterialTheme.typography.labelLarge,
-                                            color = scheme.onSurface
-                                        )
-                                    }
-                                }
-                            }
+                            CampusPostMedia(
+                                post = post,
+                                mediaUrls = state.mediaUrls,
+                                onEnsureMediaUrl = { viewModel.ensureTelegramMediaUrl(it) },
+                                heightDp = 192
+                            )
                             VibeChip(label = post.tag)
                             Row(
                                 modifier = Modifier
@@ -300,68 +237,6 @@ fun PostDetailScreen(
                                         if (chatId != null) onOpenConversation(chatId)
                                     }
                                 )
-                            }
-                        }
-                    }
-                }
-
-                item(key = "ai_thread_recap") {
-                    val recapState by viewModel.threadRecapState.collectAsStateWithLifecycle()
-                    GlassCard(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(horizontal = 16.dp),
-                        contentPadding = PaddingValues(14.dp)
-                    ) {
-                        Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                            Row(
-                                modifier = Modifier.fillMaxWidth(),
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.SpaceBetween
-                            ) {
-                                Row(
-                                    verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.spacedBy(8.dp)
-                                ) {
-                                    Icon(Icons.Outlined.AutoAwesome, contentDescription = null, tint = scheme.primary, modifier = Modifier.size(18.dp))
-                                    Eyebrow("GEMINI THREAD RECAP")
-                                }
-                                VibeChip(
-                                    label = if (recapState is AiUiState.Loading || recapState is AiUiState.Streaming) "Recapping…" else "Catch up",
-                                    onClick = {
-                                        if (recapState !is AiUiState.Loading) {
-                                            viewModel.recapThread(post)
-                                        }
-                                    },
-                                    modifier = Modifier.testTag("thread_recap_button")
-                                )
-                            }
-                            when (val rs = recapState) {
-                                is AiUiState.Idle -> {
-                                    Text(
-                                        text = "Tap Catch up to stream a quick 2-sentence summary of this campus conversation.",
-                                        style = MaterialTheme.typography.bodyMedium,
-                                        color = scheme.onSurfaceVariant
-                                    )
-                                }
-                                is AiUiState.Loading -> {
-                                    Row(
-                                        verticalAlignment = Alignment.CenterVertically,
-                                        horizontalArrangement = Arrangement.spacedBy(10.dp)
-                                    ) {
-                                        CircularProgressIndicator(modifier = Modifier.size(18.dp), strokeWidth = 2.dp, color = scheme.primary)
-                                        Text("Reading thread with Gemini…", style = MaterialTheme.typography.bodyMedium, color = scheme.onSurfaceVariant)
-                                    }
-                                }
-                                is AiUiState.Streaming -> {
-                                    Text(rs.partialText, style = MaterialTheme.typography.bodyMedium, color = scheme.onSurface)
-                                }
-                                is AiUiState.Success -> {
-                                    Text(rs.data, style = MaterialTheme.typography.bodyMedium, color = scheme.onSurface)
-                                }
-                                is AiUiState.Error -> {
-                                    Text(rs.message, style = MaterialTheme.typography.bodyMedium, color = scheme.error)
-                                }
                             }
                         }
                     }
@@ -713,6 +588,8 @@ fun HubDetailScreen(
                         PostCard(
                             post = post,
                             voted = state.isPostVoted(post),
+                            mediaUrls = state.mediaUrls,
+                            onEnsureMediaUrl = { viewModel.ensureTelegramMediaUrl(it) },
                             onVote = { viewModel.toggleVote(post.id) },
                             onOpen = { onOpenPost(post.id) },
                             onProfile = { if (!post.anonymous) onOpenProfile(post.authorId) },
@@ -940,7 +817,7 @@ fun ConversationScreen(
                                     } else {
                                         VibeButton(
                                             label = "Send meetup ping (no location)",
-                                            icon = Icons.Outlined.AutoAwesome,
+                                            icon = Icons.Outlined.CalendarToday,
                                             variant = VibeButtonVariant.Tonal,
                                             onClick = { viewModel.sendMeetupPing(conversation.id) },
                                             modifier = Modifier.fillMaxWidth()
@@ -1033,7 +910,6 @@ fun ConversationScreen(
                 }
 
                 if (conversation.accepted) {
-                    val icebreakerState by viewModel.icebreakerState.collectAsStateWithLifecycle()
                     Column(
                         modifier = Modifier
                             .fillMaxWidth()
@@ -1041,65 +917,6 @@ fun ConversationScreen(
                             .padding(horizontal = 12.dp, vertical = 10.dp),
                         verticalArrangement = Arrangement.spacedBy(8.dp)
                     ) {
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.SpaceBetween
-                        ) {
-                            VibeChip(
-                                label = if (icebreakerState is AiUiState.Loading) "Thinking…" else "Suggest hello · Gemini",
-                                icon = Icons.Outlined.AutoAwesome,
-                                selected = icebreakerState is AiUiState.Success,
-                                onClick = {
-                                    if (icebreakerState !is AiUiState.Loading) {
-                                        viewModel.generateIcebreakers(conversation)
-                                    }
-                                },
-                                modifier = Modifier.testTag("gemini_icebreaker_button")
-                            )
-                            if (icebreakerState !is AiUiState.Idle) {
-                                Text(
-                                    text = "Hide",
-                                    style = MaterialTheme.typography.labelMedium,
-                                    color = scheme.onSurfaceVariant,
-                                    modifier = Modifier
-                                        .clip(RoundedCornerShape(999.dp))
-                                        .clickable { viewModel.clearIcebreakers() }
-                                        .padding(horizontal = 8.dp, vertical = 4.dp)
-                                )
-                            }
-                        }
-                        when (val isState = icebreakerState) {
-                            is AiUiState.Loading -> {
-                                Row(
-                                    verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.spacedBy(8.dp)
-                                ) {
-                                    CircularProgressIndicator(modifier = Modifier.size(16.dp), strokeWidth = 2.dp, color = scheme.primary)
-                                    Text("Crafting context-first openers…", style = MaterialTheme.typography.labelMedium, color = scheme.onSurfaceVariant)
-                                }
-                            }
-                            is AiUiState.Error -> {
-                                Text(isState.message, style = MaterialTheme.typography.bodyMedium, color = scheme.error)
-                            }
-                            is AiUiState.Success -> {
-                                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                                    isState.data.forEach { starter ->
-                                        GlassCard(
-                                            shape = RoundedCornerShape(14.dp),
-                                            contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp),
-                                            onClick = {
-                                                messageInput = starter
-                                                viewModel.clearIcebreakers()
-                                            }
-                                        ) {
-                                            Text(starter, style = MaterialTheme.typography.bodyMedium, color = scheme.onSurface)
-                                        }
-                                    }
-                                }
-                            }
-                            else -> Unit
-                        }
                         Row(
                             modifier = Modifier.fillMaxWidth(),
                             verticalAlignment = Alignment.CenterVertically,

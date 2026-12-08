@@ -1,7 +1,6 @@
 package com.example.ui.screens
 
 import android.net.Uri
-import android.provider.OpenableColumns
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
@@ -14,6 +13,7 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
@@ -23,11 +23,11 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.outlined.AutoAwesome
 import androidx.compose.material.icons.outlined.Close
 import androidx.compose.material.icons.outlined.Flag
-import androidx.compose.material.icons.outlined.Image
 import androidx.compose.material.icons.outlined.PanTool
+import androidx.compose.material.icons.outlined.PermMedia
+import androidx.compose.material.icons.outlined.PlayCircle
 import androidx.compose.material.icons.outlined.Visibility
 import androidx.compose.material.icons.outlined.VisibilityOff
 import androidx.compose.material.icons.rounded.ArrowUpward
@@ -50,24 +50,24 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.unit.dp
-import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import coil.compose.AsyncImage
-import com.example.ai.AiUiState
 import com.example.data.SeedData
+import com.example.data.TelegramStorageRepository
 import com.example.ui.VibeUiState
 import com.example.ui.VibeViewModel
 import com.example.ui.components.Eyebrow
-import com.example.ui.components.GlassCard
 import com.example.ui.components.VibeButton
 import com.example.ui.components.VibeButtonVariant
 import com.example.ui.components.VibeChip
 import com.example.ui.components.VibeIconButton
 
 private const val MAX_PHOTO_BYTES = 10L * 1024L * 1024L
+private const val MAX_VIDEO_BYTES = 20L * 1024L * 1024L
 
 @OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
 @Composable
@@ -77,32 +77,35 @@ fun VibeModals(
 ) {
     val scheme = MaterialTheme.colorScheme
     val context = LocalContext.current
+    val mediaInspector = remember { TelegramStorageRepository() }
 
     if (state.composerOpen) {
         val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
         var composeText by remember { mutableStateOf("") }
         var composeTag by remember { mutableStateOf("Campus life") }
         var composeAnonymous by remember { mutableStateOf(false) }
-        var pickedImageUri by remember { mutableStateOf<Uri?>(null) }
+        var pickedMediaUri by remember { mutableStateOf<Uri?>(null) }
+        var pickedIsVideo by remember { mutableStateOf(false) }
 
-        val photoPicker = rememberLauncherForActivityResult(
+        val mediaPicker = rememberLauncherForActivityResult(
             contract = ActivityResultContracts.PickVisualMedia()
         ) { uri ->
             if (uri == null) return@rememberLauncherForActivityResult
-            val sizeBytes = context.contentResolver.query(uri, arrayOf(OpenableColumns.SIZE), null, null, null)?.use { cursor ->
-                if (cursor.moveToFirst()) cursor.getLong(0) else 0L
-            } ?: 0L
-            if (sizeBytes > MAX_PHOTO_BYTES) {
-                viewModel.notify("Photo exceeds the 10 MB PRD cap.")
+            val (isVideo, sizeBytes) = mediaInspector.inspectMedia(context, uri)
+            val maxBytes = if (isVideo) MAX_VIDEO_BYTES else MAX_PHOTO_BYTES
+            if (sizeBytes > maxBytes) {
+                val limitLabel = if (isVideo) "20 MB" else "10 MB"
+                viewModel.notify("Media exceeds the $limitLabel Telegram Bot API cap.")
             } else {
-                pickedImageUri = uri
+                pickedMediaUri = uri
+                pickedIsVideo = isVideo
             }
         }
 
         val postTags = remember { listOf("Campus life", "Study buddies", "Design + making", "Campus confessions", "Tech projects", "Music") }
 
         ModalBottomSheet(
-            onDismissRequest = { viewModel.setComposerOpen(false) },
+            onDismissRequest = { if (!state.uploadingMedia) viewModel.setComposerOpen(false) },
             sheetState = sheetState,
             containerColor = scheme.surfaceContainer
         ) {
@@ -125,7 +128,7 @@ fun VibeModals(
                     VibeIconButton(
                         icon = Icons.Outlined.Close,
                         contentDescription = "Close composer",
-                        onClick = { viewModel.setComposerOpen(false) }
+                        onClick = { if (!state.uploadingMedia) viewModel.setComposerOpen(false) }
                     )
                 }
 
@@ -133,8 +136,9 @@ fun VibeModals(
                     value = composeText,
                     onValueChange = { composeText = it.take(500) },
                     placeholder = { Text("What’s on your mind? Keep it kind.") },
-                    minLines = 4,
+                    minLines = 3,
                     maxLines = 6,
+                    enabled = !state.uploadingMedia,
                     shape = RoundedCornerShape(20.dp),
                     colors = OutlinedTextFieldDefaults.colors(
                         focusedContainerColor = scheme.surfaceContainerLow,
@@ -149,77 +153,6 @@ fun VibeModals(
                         .testTag("composer_text_input")
                 )
 
-                val polishState by viewModel.postPolishState.collectAsStateWithLifecycle()
-
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    VibeChip(
-                        label = if (polishState is AiUiState.Loading) "Polishing…" else "AI Polish · Gemini",
-                        icon = Icons.Outlined.AutoAwesome,
-                        selected = polishState is AiUiState.Success,
-                        onClick = {
-                            if (polishState !is AiUiState.Loading) {
-                                viewModel.polishPostDraft(composeText, composeTag)
-                            }
-                        },
-                        modifier = Modifier.testTag("composer_ai_polish_button")
-                    )
-                    if (polishState !is AiUiState.Idle) {
-                        Text(
-                            text = "Dismiss",
-                            style = MaterialTheme.typography.labelMedium,
-                            color = scheme.onSurfaceVariant,
-                            modifier = Modifier
-                                .clip(RoundedCornerShape(999.dp))
-                                .clickable { viewModel.clearPostPolish() }
-                                .padding(horizontal = 8.dp, vertical = 4.dp)
-                        )
-                    }
-                }
-
-                when (val ps = polishState) {
-                    is AiUiState.Loading -> {
-                        Row(
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(10.dp),
-                            modifier = Modifier.padding(vertical = 4.dp)
-                        ) {
-                            CircularProgressIndicator(modifier = Modifier.size(18.dp), strokeWidth = 2.dp, color = scheme.primary)
-                            Text("Refining draft with Gemini…", style = MaterialTheme.typography.labelMedium, color = scheme.onSurfaceVariant)
-                        }
-                    }
-                    is AiUiState.Error -> {
-                        GlassCard(contentPadding = androidx.compose.foundation.layout.PaddingValues(12.dp)) {
-                            Text(ps.message, style = MaterialTheme.typography.bodyMedium, color = scheme.error)
-                        }
-                    }
-                    is AiUiState.Success -> {
-                        GlassCard(contentPadding = androidx.compose.foundation.layout.PaddingValues(12.dp)) {
-                            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                                Eyebrow("GEMINI SUGGESTION · ${ps.data.suggestedTag.uppercase()}")
-                                Text(ps.data.polishedBody, style = MaterialTheme.typography.bodyMedium, color = scheme.onSurface)
-                                Text(ps.data.kindnessNote, style = MaterialTheme.typography.labelMedium, color = scheme.primary)
-                                VibeButton(
-                                    label = "Apply draft & tag",
-                                    variant = VibeButtonVariant.Tonal,
-                                    onClick = {
-                                        composeText = ps.data.polishedBody.take(500)
-                                        if (ps.data.suggestedTag in postTags) {
-                                            composeTag = ps.data.suggestedTag
-                                        }
-                                        viewModel.clearPostPolish()
-                                    },
-                                    modifier = Modifier.fillMaxWidth()
-                                )
-                            }
-                        }
-                    }
-                    else -> Unit
-                }
-
                 FlowRow(
                     horizontalArrangement = Arrangement.spacedBy(8.dp),
                     verticalArrangement = Arrangement.spacedBy(8.dp)
@@ -228,42 +161,111 @@ fun VibeModals(
                         VibeChip(
                             label = tag,
                             selected = composeTag == tag,
-                            onClick = { composeTag = tag }
+                            onClick = { if (!state.uploadingMedia) composeTag = tag }
                         )
                     }
                 }
 
-                if (pickedImageUri != null) {
+                if (pickedMediaUri != null) {
                     Box(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .height(140.dp)
+                            .height(156.dp)
                             .clip(RoundedCornerShape(16.dp))
+                            .background(scheme.surfaceContainerHigh)
                     ) {
-                        AsyncImage(
-                            model = pickedImageUri,
-                            contentDescription = "Selected photo preview",
-                            contentScale = ContentScale.Crop,
-                            modifier = Modifier.fillMaxWidth()
-                        )
-                        VibeIconButton(
-                            icon = Icons.Outlined.Close,
-                            contentDescription = "Remove photo",
-                            onClick = { pickedImageUri = null },
-                            modifier = Modifier.align(Alignment.TopEnd).padding(8.dp)
-                        )
+                        if (!pickedIsVideo) {
+                            AsyncImage(
+                                model = pickedMediaUri,
+                                contentDescription = "Selected photo preview",
+                                contentScale = ContentScale.Crop,
+                                modifier = Modifier.fillMaxSize()
+                            )
+                        } else {
+                            Box(
+                                modifier = Modifier.fillMaxSize(),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                Column(
+                                    horizontalAlignment = Alignment.CenterHorizontally,
+                                    verticalArrangement = Arrangement.spacedBy(6.dp)
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Outlined.PlayCircle,
+                                        contentDescription = "Selected video preview",
+                                        tint = scheme.primary,
+                                        modifier = Modifier.size(40.dp)
+                                    )
+                                    Text(
+                                        text = "Video clip ready (<=20 MB)",
+                                        style = MaterialTheme.typography.labelLarge,
+                                        color = scheme.onSurface
+                                    )
+                                }
+                            }
+                        }
+                        if (!state.uploadingMedia) {
+                            VibeIconButton(
+                                icon = Icons.Outlined.Close,
+                                contentDescription = "Remove media",
+                                onClick = { pickedMediaUri = null },
+                                modifier = Modifier
+                                    .align(Alignment.TopEnd)
+                                    .padding(8.dp)
+                            )
+                        }
                     }
                 }
 
                 VibeButton(
-                    label = if (pickedImageUri == null) "Attach photo (<=10 MB)" else "Change photo",
-                    icon = Icons.Outlined.Image,
-                    variant = VibeButtonVariant.Outline,
-                    onClick = {
-                        photoPicker.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly))
+                    label = when {
+                        pickedMediaUri == null -> "Attach photo (<=10 MB) or video (<=20 MB)"
+                        pickedIsVideo -> "Change video clip"
+                        else -> "Change photo"
                     },
-                    modifier = Modifier.fillMaxWidth()
+                    icon = Icons.Outlined.PermMedia,
+                    variant = VibeButtonVariant.Outline,
+                    enabled = !state.uploadingMedia,
+                    onClick = {
+                        mediaPicker.launch(
+                            PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageAndVideo)
+                        )
+                    },
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("composer_pick_media_button")
                 )
+
+                if (!state.telegramConfigured) {
+                    Text(
+                        text = "Local preview mode: add Telegram Bot Secrets to enable unlimited shared media sync.",
+                        style = MaterialTheme.typography.labelMedium,
+                        color = scheme.onSurfaceVariant
+                    )
+                }
+
+                if (state.uploadingMedia) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(10.dp),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape(14.dp))
+                            .background(scheme.primaryContainer)
+                            .padding(12.dp)
+                    ) {
+                        CircularProgressIndicator(
+                            modifier = Modifier.size(18.dp),
+                            strokeWidth = 2.dp,
+                            color = scheme.onPrimaryContainer
+                        )
+                        Text(
+                            text = "Uploading media to Telegram storage…",
+                            style = MaterialTheme.typography.labelLarge,
+                            color = scheme.onPrimaryContainer
+                        )
+                    }
+                }
 
                 Row(
                     modifier = Modifier
@@ -271,7 +273,7 @@ fun VibeModals(
                         .clip(RoundedCornerShape(16.dp))
                         .background(if (composeAnonymous) scheme.primaryContainer else scheme.surfaceContainerLow)
                         .border(1.dp, if (composeAnonymous) scheme.primary else scheme.outlineVariant, RoundedCornerShape(16.dp))
-                        .clickable { composeAnonymous = !composeAnonymous }
+                        .clickable { if (!state.uploadingMedia) composeAnonymous = !composeAnonymous }
                         .padding(12.dp)
                         .testTag("composer_anonymous_toggle"),
                     verticalAlignment = Alignment.CenterVertically,
@@ -304,15 +306,20 @@ fun VibeModals(
                 }
 
                 VibeButton(
-                    label = if (composeAnonymous) "Share as Anonymous Comet" else "Share with campus",
+                    label = when {
+                        state.uploadingMedia -> "Uploading…"
+                        composeAnonymous -> "Share as Anonymous Comet"
+                        else -> "Share with campus"
+                    },
                     icon = Icons.Rounded.ArrowUpward,
-                    enabled = composeText.trim().isNotEmpty(),
+                    enabled = composeText.trim().isNotEmpty() && !state.uploadingMedia,
                     onClick = {
                         viewModel.publishPost(
+                            context = context,
                             body = composeText,
                             tag = composeTag,
                             anonymous = composeAnonymous,
-                            customMediaUri = pickedImageUri?.toString()
+                            customMediaUri = pickedMediaUri
                         )
                     },
                     modifier = Modifier

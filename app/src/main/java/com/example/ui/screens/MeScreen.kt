@@ -24,6 +24,7 @@ import androidx.compose.material.icons.outlined.Block
 import androidx.compose.material.icons.outlined.CheckCircle
 import androidx.compose.material.icons.outlined.Edit
 import androidx.compose.material.icons.outlined.LocationOn
+import androidx.compose.material.icons.outlined.PermMedia
 import androidx.compose.material.icons.outlined.RemoveCircleOutline
 import androidx.compose.material.icons.outlined.Shield
 import androidx.compose.material.icons.outlined.VerifiedUser
@@ -74,7 +75,6 @@ fun MeScreen(
     viewModel: VibeViewModel,
     viewedStudentId: String?,
     onBack: () -> Unit,
-    onOpenAbout: () -> Unit,
     onOpenPost: (String) -> Unit,
     onOpenConversation: (String) -> Unit,
 ) {
@@ -129,7 +129,6 @@ fun MeScreen(
                         },
                         eyebrow = stringResource(R.string.me_eyebrow),
                         subtitle = if (page == MeSubPage.Profile) stringResource(R.string.me_subtitle) else null,
-                        onAbout = onOpenAbout,
                         action = {
                             if (page == MeSubPage.Profile && !editing) {
                                 VibeIconButton(
@@ -335,6 +334,14 @@ fun MeScreen(
                                     modifier = Modifier.fillMaxWidth().testTag("me_blocks_button")
                                 )
                                 VibeButton(
+                                    label = if (state.testingTelegram) "Testing Telegram…" else "Test Telegram connection",
+                                    icon = Icons.Outlined.PermMedia,
+                                    variant = VibeButtonVariant.Tonal,
+                                    enabled = !state.testingTelegram,
+                                    onClick = { viewModel.testTelegramConnection() },
+                                    modifier = Modifier.fillMaxWidth().testTag("me_test_telegram_button")
+                                )
+                                VibeButton(
                                     label = "Edit campus onboarding",
                                     variant = VibeButtonVariant.Outline,
                                     onClick = { viewModel.resetToOnboarding() },
@@ -378,6 +385,8 @@ fun MeScreen(
                         PostCard(
                             post = post,
                             voted = state.isPostVoted(post),
+                            mediaUrls = state.mediaUrls,
+                            onEnsureMediaUrl = { viewModel.ensureTelegramMediaUrl(it) },
                             onVote = { viewModel.toggleVote(post.id) },
                             onOpen = { onOpenPost(post.id) },
                             onProfile = {},
@@ -497,7 +506,7 @@ fun MeScreen(
                             SafetyFact("Campus email gate", "Communities require a .edu, .ac.in, or @coet.in campus domain. Your email is strictly private in your account document.")
                             SafetyFact("Zero-PII discovery", "Discover cards show only your pseudonym, major, year, looking-for, and shared interests until you connect.")
                             SafetyFact("Progressive 3-stage reveal", "Chats start masked. Stage 2 unlocks after >=5 balanced messages with mutual opt-in; Stage 3 after 20+ messages or mutual opt-in.")
-                            SafetyFact("Photo Picker & 10 MB cap", "Photos use Android's zero-permission Photo Picker with a 10 MB cap; Vibes auto-expire after 1–24 hours.")
+                            SafetyFact("Telegram media & Photo Picker", "Photos (<=10 MB) and videos (<=20 MB) use Android's zero-permission Photo Picker and Telegram channel storage; Vibes auto-expire after 1–24 hours.")
                             SafetyFact("3-report auto-hide", "Three distinct authenticated student reports reversibly hide an item into the moderation queue rather than auto-banning.")
                         }
                     }

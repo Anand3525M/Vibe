@@ -9,6 +9,7 @@ import com.google.firebase.firestore.DocumentSnapshot
 import com.google.firebase.firestore.FieldValue
 import com.google.firebase.firestore.FirebaseFirestore
 import com.google.firebase.firestore.FirebaseFirestoreException
+import com.google.firebase.firestore.Query
 import com.google.firebase.firestore.snapshots
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.flow.Flow
@@ -104,12 +105,12 @@ class VibeRepository(
 
     // --- 2. Shared Live Campus Streams ---
 
-    fun observeCampusProfiles(campusId: String): Flow<List<StudentProfile>> {
+    fun observeCampusProfiles(campusId: String, limit: Long = 50): Flow<List<StudentProfile>> {
         val cleanCampus = sanitizeDocId(campusId, "northstar")
         val path = "campuses/$cleanCampus/profiles"
         val campusName = SeedData.campusById(cleanCampus).name
         return db.collection("campuses").document(cleanCampus).collection("profiles")
-            .whereEqualTo("campusId", cleanCampus)
+            .limit(limit)
             .snapshots()
             .map { snapshot ->
                 snapshot.toObjects(CampusProfileDoc::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
@@ -127,15 +128,15 @@ class VibeRepository(
             }
     }
 
-    fun observePosts(campusId: String): Flow<List<VibePost>> {
+    fun observePosts(campusId: String, limit: Long = 25): Flow<List<VibePost>> {
         val cleanCampus = sanitizeDocId(campusId, "northstar")
         val path = "campuses/$cleanCampus/posts"
         return db.collection("campuses").document(cleanCampus).collection("posts")
-            .whereEqualTo("campusId", cleanCampus)
+            .orderBy("createdAtMillis", Query.Direction.DESCENDING)
+            .limit(limit)
             .snapshots()
             .map { snapshot ->
                 snapshot.toObjects(VibePost::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
-                    .sortedByDescending { it.createdAtMillis }
             }
             .catch { error ->
                 val firestoreError = generateSequence(error) { it.cause }
@@ -149,16 +150,16 @@ class VibeRepository(
             }
     }
 
-    fun observeVibes(campusId: String): Flow<List<CampusVibe>> {
+    fun observeVibes(campusId: String, limit: Long = 50): Flow<List<CampusVibe>> {
         val cleanCampus = sanitizeDocId(campusId, "northstar")
         val path = "campuses/$cleanCampus/vibes"
         return db.collection("campuses").document(cleanCampus).collection("vibes")
-            .whereEqualTo("campusId", cleanCampus)
+            .orderBy("expiresAtMillis", Query.Direction.ASCENDING)
+            .limit(limit)
             .snapshots()
             .map { snapshot ->
                 snapshot.toObjects(CampusVibe::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
                     .filter { !it.isExpired }
-                    .sortedBy { it.expiresAtMillis }
             }
             .catch { error ->
                 val firestoreError = generateSequence(error) { it.cause }
@@ -172,15 +173,15 @@ class VibeRepository(
             }
     }
 
-    fun observeHubs(campusId: String): Flow<List<Hub>> {
+    fun observeHubs(campusId: String, limit: Long = 50): Flow<List<Hub>> {
         val cleanCampus = sanitizeDocId(campusId, "northstar")
         val path = "campuses/$cleanCampus/hubs"
         return db.collection("campuses").document(cleanCampus).collection("hubs")
-            .whereEqualTo("campusId", cleanCampus)
+            .orderBy("members", Query.Direction.DESCENDING)
+            .limit(limit)
             .snapshots()
             .map { snapshot ->
                 snapshot.toObjects(Hub::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
-                    .sortedByDescending { it.members }
             }
             .catch { error ->
                 val firestoreError = generateSequence(error) { it.cause }
@@ -194,15 +195,15 @@ class VibeRepository(
             }
     }
 
-    fun observeReports(campusId: String): Flow<List<SafetyReport>> {
+    fun observeReports(campusId: String, limit: Long = 50): Flow<List<SafetyReport>> {
         val cleanCampus = sanitizeDocId(campusId, "northstar")
         val path = "campuses/$cleanCampus/reports"
         return db.collection("campuses").document(cleanCampus).collection("reports")
-            .whereEqualTo("campusId", cleanCampus)
+            .orderBy("createdAtMillis", Query.Direction.DESCENDING)
+            .limit(limit)
             .snapshots()
             .map { snapshot ->
                 snapshot.toObjects(SafetyReport::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
-                    .sortedByDescending { it.createdAtMillis }
             }
             .catch { error ->
                 val firestoreError = generateSequence(error) { it.cause }
@@ -218,11 +219,12 @@ class VibeRepository(
 
     // --- 3. Two-Party Live Conversations ---
 
-    fun observeConversations(userId: String): Flow<List<Conversation>> {
+    fun observeConversations(userId: String, limit: Long = 50): Flow<List<Conversation>> {
         if (userId.isBlank()) return emptyFlow()
         val path = "conversations"
         return db.collection("conversations")
             .whereArrayContains("memberUids", userId)
+            .limit(limit)
             .snapshots()
             .map { snapshot ->
                 snapshot.toObjects(Conversation::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
@@ -260,27 +262,37 @@ class VibeRepository(
                 .joinToString("")
                 .ifBlank { "MR" }
             val handle = cleanName.lowercase().replace(Regex("[^a-z0-9]+"), ".").trim('.').ifBlank { "student" }
-            val resolvedEmail = googleEmail?.trim()?.take(160)?.ifBlank { null } ?: SeedData.INITIAL_PROFILE.email
+            val cleanEmail = googleEmail?.trim()?.take(160)?.ifBlank { null }
+            val resolvedEmail = cleanEmail ?: SeedData.INITIAL_PROFILE.email
+            val isGoogleEmailCampusFormat = cleanEmail != null && Regex(
+                "^[^\\s@]+@([^\\s@]+\\.(edu|ac\\.in)|coet\\.in)$",
+                RegexOption.IGNORE_CASE
+            ).matches(cleanEmail)
+            val matchedCampus = SeedData.CAMPUSES.firstOrNull { c ->
+                cleanEmail?.endsWith("@${c.domain}", ignoreCase = true) == true
+            }
 
             val userRef = db.collection("users").document(uid)
             val userSnap = userRef.get().await()
             val resolvedCampusId: String
 
             if (!userSnap.exists()) {
-                resolvedCampusId = "northstar"
+                resolvedCampusId = matchedCampus?.id ?: "northstar"
+                val campusInfo = matchedCampus ?: SeedData.campusById(resolvedCampusId)
                 val seededProfile = SeedData.INITIAL_PROFILE.copy(
                     id = uid,
                     name = cleanName,
                     initials = initials,
                     handle = handle.take(60),
                     campusId = resolvedCampusId,
+                    campus = campusInfo.name,
                     email = resolvedEmail,
                 )
                 val workspacePayload = mapOf(
                     "userId" to uid,
                     "campusId" to resolvedCampusId,
                     "finishedOnboarding" to false,
-                    "campusVerified" to false,
+                    "campusVerified" to isGoogleEmailCampusFormat,
                     "bannerDismissed" to false,
                     "profile" to seededProfile.toMap(),
                     "votedPostIds" to emptyList<String>(),
@@ -292,6 +304,14 @@ class VibeRepository(
             } else {
                 val existingDoc = userSnap.toObject(UserWorkspaceDoc::class.java)
                 resolvedCampusId = sanitizeDocId(existingDoc?.campusId ?: "northstar", "northstar")
+                if (existingDoc != null && !existingDoc.campusVerified && isGoogleEmailCampusFormat) {
+                    userRef.update(
+                        mapOf(
+                            "campusVerified" to true,
+                            "updatedAt" to FieldValue.serverTimestamp()
+                        )
+                    ).await()
+                }
             }
 
             ensureCampusSeeded(uid, resolvedCampusId).getOrThrow()
@@ -326,7 +346,6 @@ class VibeRepository(
         return try {
             val campusRef = db.collection("campuses").document(cleanCampus)
             val existingHubs = campusRef.collection("hubs")
-                .whereEqualTo("campusId", cleanCampus)
                 .limit(1)
                 .get()
                 .await()

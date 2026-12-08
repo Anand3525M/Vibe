@@ -1,11 +1,10 @@
 package com.example.ui
 
+import android.content.Context
+import android.net.Uri
 import android.util.Log
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
-import com.example.ai.AiUiState
-import com.example.ai.PolishedPostSuggestion
-import com.example.ai.VibeAiRepository
 import com.example.data.AvatarTone
 import com.example.data.BlockedItem
 import com.example.data.CampusVibe
@@ -17,19 +16,19 @@ import com.example.data.PostComment
 import com.example.data.SafetyReport
 import com.example.data.SeedData
 import com.example.data.StudentProfile
+import com.example.data.TelegramStorageRepository
 import com.example.data.UiState
 import com.example.data.VibePost
 import com.example.data.VibeRepository
+import com.example.notifications.VibeNotificationHelper
 import com.google.firebase.firestore.FirebaseFirestoreException
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.ExperimentalCoroutinesApi
-import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
-import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.catch
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.distinctUntilChanged
@@ -75,8 +74,15 @@ data class VibeUiState(
     val composerOpen: Boolean = false,
     val vibeComposerOpen: Boolean = false,
     val hubComposerOpen: Boolean = false,
+    val uploadingMedia: Boolean = false,
+    val telegramConfigured: Boolean = false,
+    val testingTelegram: Boolean = false,
+    val mediaUrls: Map<String, String> = emptyMap(),
     val safetyTarget: SafetyTarget? = null,
     val toastMessage: String? = null,
+    val postLimit: Long = 25,
+    val hubLimit: Long = 50,
+    val googleEmailMatchedCampus: Boolean = false,
     val onboardingCampusId: String = "northstar",
     val onboardingCampus: String = SeedData.INITIAL_PROFILE.campus,
     val onboardingEmail: String = "maya@northstar.edu",
@@ -90,6 +96,9 @@ data class VibeUiState(
     val onboardingInterests: Set<String> = setOf("Dev / Tech", "Music", "Design"),
 ) {
     val blockedIds: Set<String> get() = blocks.map { it.id }.toSet()
+
+    val canLoadMorePosts: Boolean get() = posts.size.toLong() >= postLimit
+    val canLoadMoreHubs: Boolean get() = hubs.size.toLong() >= hubLimit
 
     val hiddenByReportsIds: Set<String>
         get() = reports
@@ -140,8 +149,15 @@ private data class TransientState(
     val composerOpen: Boolean = false,
     val vibeComposerOpen: Boolean = false,
     val hubComposerOpen: Boolean = false,
+    val uploadingMedia: Boolean = false,
+    val testingTelegram: Boolean = false,
+    val mediaUrls: Map<String, String> = emptyMap(),
     val safetyTarget: SafetyTarget? = null,
     val toastMessage: String? = null,
+    val postLimit: Long = 25,
+    val hubLimit: Long = 50,
+    val conversationLimit: Long = 50,
+    val googleEmailMatchedCampus: Boolean = false,
     val onboardingCampusId: String = "northstar",
     val onboardingCampus: String = SeedData.INITIAL_PROFILE.campus,
     val onboardingEmail: String = "maya@northstar.edu",
@@ -158,30 +174,38 @@ private data class TransientState(
 @OptIn(ExperimentalCoroutinesApi::class)
 class VibeViewModel(
     private val repository: VibeRepository,
-    private val aiRepository: VibeAiRepository,
+    private val telegramStorage: TelegramStorageRepository,
     private val currentUserId: String,
     private val initialDisplayName: String? = null,
     private val initialEmail: String? = null,
+    private val appContext: Context? = null,
 ) : ViewModel() {
+
+    private val isInitialEmailCampusFormat = initialEmail != null && Regex(
+        "^[^\\s@]+@([^\\s@]+\\.(edu|ac\\.in)|coet\\.in)$",
+        RegexOption.IGNORE_CASE
+    ).matches(initialEmail.trim())
+
+    private val matchedInitialCampus = SeedData.CAMPUSES.firstOrNull { c ->
+        initialEmail?.trim()?.endsWith("@${c.domain}", ignoreCase = true) == true
+    }
 
     private val transient = MutableStateFlow(
         TransientState(
+            onboardingCampusId = matchedInitialCampus?.id ?: "northstar",
+            onboardingCampus = matchedInitialCampus?.name ?: SeedData.INITIAL_PROFILE.campus,
             onboardingName = initialDisplayName?.trim()?.take(80)?.ifBlank { null } ?: SeedData.INITIAL_PROFILE.name,
             onboardingEmail = initialEmail?.trim()?.take(160)?.ifBlank { null } ?: "maya@northstar.edu",
+            googleEmailMatchedCampus = isInitialEmailCampusFormat,
         )
     )
     private var lastToastTime = 0L
+    private val resolvingFileIds = mutableSetOf<String>()
 
-    private val _postPolishState = MutableStateFlow<AiUiState<PolishedPostSuggestion>>(AiUiState.Idle)
-    val postPolishState: StateFlow<AiUiState<PolishedPostSuggestion>> = _postPolishState.asStateFlow()
-
-    private val _icebreakerState = MutableStateFlow<AiUiState<List<String>>>(AiUiState.Idle)
-    val icebreakerState: StateFlow<AiUiState<List<String>>> = _icebreakerState.asStateFlow()
-
-    private val _threadRecapState = MutableStateFlow<AiUiState<String>>(AiUiState.Idle)
-    val threadRecapState: StateFlow<AiUiState<String>> = _threadRecapState.asStateFlow()
-
-    private var recapJob: Job? = null
+    private val seenMessageIds = mutableSetOf<String>()
+    private val seenCommentIds = mutableSetOf<String>()
+    private var initialConversationsLoaded = false
+    private var initialPostsLoaded = false
 
     init {
         seedWorkspaceIfNeeded()
@@ -220,7 +244,9 @@ class VibeViewModel(
             }
 
     private val appStateFlow = repository.observeAppState(currentUserId).asSafeUiState("workspace")
-    private val conversationsFlow = repository.observeConversations(currentUserId).asSafeUiState("conversations")
+    private val conversationsFlow = transient.map { it.conversationLimit }.distinctUntilChanged().flatMapLatest { limit ->
+        repository.observeConversations(currentUserId, limit).asSafeUiState("conversations")
+    }
     private val blocksFlow = repository.observeBlocks(currentUserId).asSafeUiState("blocks")
 
     private val activeCampusIdFlow: Flow<String> = combine(
@@ -235,12 +261,18 @@ class VibeViewModel(
         }
     }.distinctUntilChanged()
 
-    private val campusBundleFlow: Flow<CampusBundle> = activeCampusIdFlow.flatMapLatest { campusId ->
+    private val campusBundleFlow: Flow<CampusBundle> = combine(
+        activeCampusIdFlow,
+        transient.map { it.postLimit }.distinctUntilChanged(),
+        transient.map { it.hubLimit }.distinctUntilChanged(),
+    ) { campusId, postLimit, hubLimit ->
+        Triple(campusId, postLimit, hubLimit)
+    }.flatMapLatest { (campusId, postLimit, hubLimit) ->
         combine(
             repository.observeCampusProfiles(campusId).asSafeUiState("profiles"),
-            repository.observePosts(campusId).asSafeUiState("posts"),
+            repository.observePosts(campusId, postLimit).asSafeUiState("posts"),
             repository.observeVibes(campusId).asSafeUiState("vibes"),
-            repository.observeHubs(campusId).asSafeUiState("hubs"),
+            repository.observeHubs(campusId, hubLimit).asSafeUiState("hubs"),
             repository.observeReports(campusId).asSafeUiState("reports"),
         ) { profiles, posts, vibes, hubs, reports ->
             CampusBundle(campusId, profiles, posts, vibes, hubs, reports)
@@ -253,6 +285,56 @@ class VibeViewModel(
         blocksFlow,
     ) { appState, conversations, blocks ->
         PersonalBundle(appState, conversations, blocks)
+    }
+
+    private fun checkNotificationDeltas(conversations: List<Conversation>, posts: List<VibePost>) {
+        val ctx = appContext ?: return
+
+        if (!initialConversationsLoaded) {
+            conversations.forEach { c -> c.messages.forEach { seenMessageIds.add(it.id) } }
+            initialConversationsLoaded = true
+        } else {
+            conversations.forEach { convo ->
+                if (convo.accepted) {
+                    convo.messages.forEach { msg ->
+                        if (msg.senderId.isNotBlank() && msg.senderId != currentUserId && seenMessageIds.add(msg.id)) {
+                            VibeNotificationHelper.notifyNewMessage(
+                                context = ctx,
+                                conversationId = convo.id,
+                                senderName = convo.visibleDisplayName(currentUserId),
+                                messageText = msg.text
+                            )
+                        }
+                    }
+                } else if (currentUserId in convo.unreadByUids && seenMessageIds.add("req_${convo.id}")) {
+                    VibeNotificationHelper.notifyNewRequest(
+                        context = ctx,
+                        conversationId = convo.id,
+                        senderAlias = convo.alias.ifBlank { "Campus student" },
+                        contextText = convo.context.ifBlank { "Wants to connect" }
+                    )
+                }
+            }
+        }
+
+        val myPosts = posts.filter { it.userId == currentUserId || it.authorId == currentUserId }
+        if (!initialPostsLoaded) {
+            myPosts.forEach { p -> p.comments.forEach { seenCommentIds.add(it.id) } }
+            initialPostsLoaded = true
+        } else {
+            myPosts.forEach { post ->
+                post.comments.forEach { comment ->
+                    if (comment.authorId.isNotBlank() && comment.authorId != currentUserId && seenCommentIds.add(comment.id)) {
+                        VibeNotificationHelper.notifyPostReply(
+                            context = ctx,
+                            postId = post.id,
+                            replyAuthor = comment.author.ifBlank { "Student" },
+                            replyText = comment.body
+                        )
+                    }
+                }
+            }
+        }
     }
 
     val uiState: StateFlow<VibeUiState> = combine(
@@ -270,6 +352,8 @@ class VibeViewModel(
         val conversations = (personal.conversations as? UiState.Success)?.data ?: emptyList()
         val blocks = (personal.blocks as? UiState.Success)?.data ?: emptyList()
 
+        checkNotificationDeltas(conversations, posts)
+
         val firstError = tr.seedError
             ?: (workspaceState as? UiState.Error)?.message
             ?: (campus.profiles as? UiState.Error)?.message
@@ -286,7 +370,7 @@ class VibeViewModel(
             currentUserId = currentUserId,
             campusId = campus.campusId,
             finishedOnboarding = persisted?.finishedOnboarding ?: false,
-            campusVerified = persisted?.campusVerified ?: false,
+            campusVerified = persisted?.campusVerified ?: tr.googleEmailMatchedCampus,
             checkingCampus = tr.checkingCampus,
             bannerDismissed = persisted?.bannerDismissed ?: false,
             profile = persisted?.profile ?: SeedData.INITIAL_PROFILE.copy(id = currentUserId),
@@ -307,8 +391,15 @@ class VibeViewModel(
             composerOpen = tr.composerOpen,
             vibeComposerOpen = tr.vibeComposerOpen,
             hubComposerOpen = tr.hubComposerOpen,
+            uploadingMedia = tr.uploadingMedia,
+            telegramConfigured = telegramStorage.isConfigured(),
+            testingTelegram = tr.testingTelegram,
+            mediaUrls = tr.mediaUrls,
             safetyTarget = tr.safetyTarget,
             toastMessage = tr.toastMessage,
+            postLimit = tr.postLimit,
+            hubLimit = tr.hubLimit,
+            googleEmailMatchedCampus = tr.googleEmailMatchedCampus,
             onboardingCampusId = tr.onboardingCampusId,
             onboardingCampus = tr.onboardingCampus,
             onboardingEmail = tr.onboardingEmail,
@@ -400,6 +491,12 @@ class VibeViewModel(
 
     fun setOnboardingName(name: String) = transient.update { it.copy(onboardingName = name) }
     fun setOnboardingPseudonym(p: String) = transient.update { it.copy(onboardingPseudonym = p) }
+    fun shuffleOnboardingPseudonym() {
+        val current = transient.value.onboardingPseudonym
+        val options = SeedData.PSEUDONYM_POOL.filter { it != current }
+        val next = options.randomOrNull() ?: SeedData.PSEUDONYM_POOL.first()
+        transient.update { it.copy(onboardingPseudonym = next) }
+    }
     fun setOnboardingYear(year: String) = transient.update { it.copy(onboardingYear = year) }
     fun setOnboardingMajor(major: String) = transient.update { it.copy(onboardingMajor = major) }
     fun setOnboardingBio(bio: String) = transient.update { it.copy(onboardingBio = bio) }
@@ -499,11 +596,62 @@ class VibeViewModel(
 
     fun setFeedFilter(filter: String) = transient.update { it.copy(feedFilter = filter) }
     fun setComposerOpen(open: Boolean) {
-        if (!open) _postPolishState.value = AiUiState.Idle
         transient.update { it.copy(composerOpen = open) }
     }
     fun setVibeComposerOpen(open: Boolean) = transient.update { it.copy(vibeComposerOpen = open) }
     fun setHubComposerOpen(open: Boolean) = transient.update { it.copy(hubComposerOpen = open) }
+
+    fun ensureTelegramMediaUrl(fileId: String?) {
+        val cleanId = fileId?.takeIf { it.isNotBlank() } ?: return
+        if (transient.value.mediaUrls.containsKey(cleanId)) return
+        if (!telegramStorage.isConfigured()) return
+        synchronized(resolvingFileIds) {
+            if (!resolvingFileIds.add(cleanId)) return
+        }
+        viewModelScope.launch {
+            try {
+                telegramStorage.resolveFileUrl(cleanId).onSuccess { url ->
+                    transient.update { tr ->
+                        tr.copy(mediaUrls = tr.mediaUrls + (cleanId to url))
+                    }
+                }
+            } finally {
+                synchronized(resolvingFileIds) {
+                    resolvingFileIds.remove(cleanId)
+                }
+            }
+        }
+    }
+
+    fun loadMorePosts() {
+        transient.update { it.copy(postLimit = it.postLimit + 25) }
+    }
+
+    fun loadMoreHubs() {
+        transient.update { it.copy(hubLimit = it.hubLimit + 25) }
+    }
+
+    fun loadMoreConversations() {
+        transient.update { it.copy(conversationLimit = it.conversationLimit + 25) }
+    }
+
+    fun testTelegramConnection() {
+        if (!telegramStorage.isConfigured()) {
+            notify("Telegram secrets are not configured in AI Studio Secrets.")
+            return
+        }
+        notify("Testing Telegram Bot connection…")
+        transient.update { it.copy(testingTelegram = true) }
+        viewModelScope.launch {
+            val result = telegramStorage.verifyConnection()
+            transient.update { it.copy(testingTelegram = false) }
+            result.onSuccess { msg ->
+                notify(msg)
+            }.onFailure { err ->
+                notify(err.localizedMessage ?: "Telegram connection test failed.")
+            }
+        }
+    }
 
     fun toggleVote(postId: String) {
         val current = uiState.value
@@ -526,39 +674,103 @@ class VibeViewModel(
         }
     }
 
-    fun publishPost(body: String, tag: String, anonymous: Boolean, customMediaUri: String? = null, hubId: String? = null) {
+    fun publishPost(
+        body: String,
+        tag: String,
+        anonymous: Boolean,
+        hubId: String? = null,
+    ) {
+        publishPost(
+            context = null,
+            body = body,
+            tag = tag,
+            anonymous = anonymous,
+            customMediaUri = null,
+            hubId = hubId,
+        )
+    }
+
+    fun publishPost(
+        context: Context?,
+        body: String,
+        tag: String,
+        anonymous: Boolean,
+        customMediaUri: Uri? = null,
+        hubId: String? = null,
+    ) {
         val clean = body.trim().take(1000)
         if (clean.isBlank()) return
         val state = uiState.value
-        val now = System.currentTimeMillis()
-        val postId = "post-$now"
-        val newPost = VibePost(
-            id = postId,
-            userId = currentUserId,
-            campusId = state.campusId,
-            authorId = if (anonymous) "anon-$postId" else currentUserId,
-            author = if (anonymous) "Anonymous student" else state.profile.name,
-            initials = if (anonymous) "?" else state.profile.initials,
-            handle = if (anonymous) "masked" else state.profile.handle,
-            avatarTone = if (anonymous) AvatarTone.DEEP.key else state.profile.avatarTone,
-            time = "just now",
-            body = clean,
-            tag = tag.take(60),
-            hubIds = listOfNotNull(hubId),
-            upvotes = 0L,
-            upvotedBy = emptyList(),
-            comments = emptyList(),
-            anonymous = anonymous,
-            alias = if (anonymous) state.profile.pseudonym.ifBlank { "Anonymous Comet" } else null,
-            customMediaUri = customMediaUri?.take(1000),
-            createdAtMillis = now,
-        )
+
         viewModelScope.launch {
+            var uploadedFileId: String? = null
+            var uploadedThumbId: String? = null
+            var uploadedMessageId: Long? = null
+            var resolvedMediaType: String? = null
+            var fallbackLocalUri: String? = null
+
+            if (customMediaUri != null && context != null) {
+                val (isVideo, _) = telegramStorage.inspectMedia(context, customMediaUri)
+                resolvedMediaType = if (isVideo) "video" else "image"
+
+                if (telegramStorage.isConfigured()) {
+                    transient.update { it.copy(uploadingMedia = true) }
+                    val caption = "#vibe #${state.campusId} · ${clean.take(120)}"
+                    val uploadResult = telegramStorage.uploadMedia(context, customMediaUri, caption)
+                    transient.update { it.copy(uploadingMedia = false) }
+                    if (uploadResult.isFailure) {
+                        notify(uploadResult.exceptionOrNull()?.localizedMessage ?: "Telegram media upload failed.")
+                        return@launch
+                    }
+                    val uploaded = uploadResult.getOrThrow()
+                    uploadedFileId = uploaded.fileId
+                    uploadedThumbId = uploaded.thumbFileId
+                    uploadedMessageId = uploaded.messageId
+                    resolvedMediaType = uploaded.mediaType
+                    ensureTelegramMediaUrl(uploaded.fileId)
+                    ensureTelegramMediaUrl(uploaded.thumbFileId)
+                } else {
+                    fallbackLocalUri = customMediaUri.toString().take(1000)
+                }
+            }
+
+            val now = System.currentTimeMillis()
+            val postId = "post-$now"
+            val newPost = VibePost(
+                id = postId,
+                userId = currentUserId,
+                campusId = state.campusId,
+                authorId = if (anonymous) "anon-$postId" else currentUserId,
+                author = if (anonymous) "Anonymous student" else state.profile.name,
+                initials = if (anonymous) "?" else state.profile.initials,
+                handle = if (anonymous) "masked" else state.profile.handle,
+                avatarTone = if (anonymous) AvatarTone.DEEP.key else state.profile.avatarTone,
+                time = "just now",
+                body = clean,
+                tag = tag.take(60),
+                hubIds = listOfNotNull(hubId),
+                upvotes = 0L,
+                upvotedBy = emptyList(),
+                comments = emptyList(),
+                anonymous = anonymous,
+                alias = if (anonymous) state.profile.pseudonym.ifBlank { "Anonymous Comet" } else null,
+                customMediaUri = fallbackLocalUri,
+                telegramFileId = uploadedFileId,
+                telegramThumbFileId = uploadedThumbId,
+                telegramMessageId = uploadedMessageId,
+                mediaType = resolvedMediaType,
+                createdAtMillis = now,
+            )
+
             repository.createPost(state.campusId, newPost)
                 .onSuccess {
-                    _postPolishState.value = AiUiState.Idle
                     transient.update { it.copy(composerOpen = false, feedFilter = "For you") }
-                    notify("Post shared live to ${state.profile.campus}.")
+                    val successMsg = when {
+                        uploadedFileId != null -> "Shared live with Telegram media!"
+                        fallbackLocalUri != null -> "Posted with local preview (configure Telegram Secrets for live media)."
+                        else -> "Post shared live to ${state.profile.campus}."
+                    }
+                    notify(successMsg)
                 }
                 .onFailure {
                     notify(it.localizedMessage ?: "Could not publish post.")
@@ -1159,68 +1371,6 @@ class VibeViewModel(
                 notify(it.localizedMessage ?: "Saved workspace, but campus card update failed.")
             }
         }
-    }
-
-    // --- Gemini AI Features ---
-
-    fun polishPostDraft(draftText: String, currentTag: String) {
-        viewModelScope.launch {
-            _postPolishState.value = AiUiState.Loading
-            val campus = uiState.value.profile.campus
-            aiRepository.polishCampusPost(draftText, currentTag, campus)
-                .onSuccess { _postPolishState.value = AiUiState.Success(it) }
-                .onFailure { error ->
-                    _postPolishState.value = AiUiState.Error(
-                        error.localizedMessage ?: "Failed to polish draft with Gemini."
-                    )
-                }
-        }
-    }
-
-    fun clearPostPolish() {
-        _postPolishState.value = AiUiState.Idle
-    }
-
-    fun generateIcebreakers(conversation: Conversation) {
-        viewModelScope.launch {
-            _icebreakerState.value = AiUiState.Loading
-            val campus = uiState.value.profile.campus
-            val otherFullName = conversation.counterpartFullName(currentUserId)
-            val displayedName = when {
-                conversation.stageLevel >= 3L -> otherFullName
-                conversation.stageLevel == 2L && !conversation.anonymous -> otherFullName.split(" ").firstOrNull() ?: conversation.alias
-                else -> conversation.alias
-            }
-            aiRepository.suggestIcebreakers(conversation.context, displayedName, campus)
-                .onSuccess { _icebreakerState.value = AiUiState.Success(it) }
-                .onFailure { error ->
-                    _icebreakerState.value = AiUiState.Error(
-                        error.localizedMessage ?: "Failed to generate icebreakers."
-                    )
-                }
-        }
-    }
-
-    fun clearIcebreakers() {
-        _icebreakerState.value = AiUiState.Idle
-    }
-
-    fun recapThread(post: VibePost) {
-        recapJob?.cancel()
-        recapJob = viewModelScope.launch {
-            val allReplies = post.comments.flatMap { comment ->
-                listOf("${comment.author}: ${comment.body}") +
-                    comment.replies.map { r -> "${r.author}: ${r.body}" }
-            }
-            aiRepository.streamThreadRecap(post.body, post.tag, allReplies).collect { state ->
-                _threadRecapState.value = state
-            }
-        }
-    }
-
-    fun clearThreadRecap() {
-        recapJob?.cancel()
-        _threadRecapState.value = AiUiState.Idle
     }
 
     private data class PersonalBundle(

@@ -1,75 +1,96 @@
 package com.example.ui.screens
 
+import androidx.activity.compose.BackHandler
+import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
-import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.pager.HorizontalPager
+import androidx.compose.foundation.pager.rememberPagerState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
-import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.automirrored.rounded.ArrowForward
+import androidx.compose.material.icons.outlined.Casino
 import androidx.compose.material.icons.outlined.CheckCircle
-import androidx.compose.material.icons.outlined.Info
-import androidx.compose.material.icons.outlined.LocationOn
-import androidx.compose.material.icons.outlined.SwapHoriz
+import androidx.compose.material.icons.outlined.Lock
+import androidx.compose.material.icons.outlined.School
 import androidx.compose.material.icons.rounded.Check
-import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextFieldColors
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.setValue
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.platform.testTag
-import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
-import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
-import com.example.R
 import com.example.data.AvatarTone
+import com.example.data.CampusInfo
 import com.example.data.SeedData
 import com.example.ui.VibeUiState
 import com.example.ui.VibeViewModel
 import com.example.ui.components.Eyebrow
 import com.example.ui.components.GlassCard
-import com.example.ui.components.ScreenHeader
 import com.example.ui.components.VibeAvatar
 import com.example.ui.components.VibeButton
 import com.example.ui.components.VibeButtonVariant
 import com.example.ui.components.VibeChip
+import com.example.ui.components.Wordmark
+import com.example.ui.theme.LocalVibeColors
+import kotlinx.coroutines.launch
 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun OnboardingScreen(
     state: VibeUiState,
     viewModel: VibeViewModel,
-    onOpenAbout: () -> Unit,
 ) {
     val scheme = MaterialTheme.colorScheme
-    var campusPickerOpen by remember { mutableStateOf(false) }
+    val vibeColors = LocalVibeColors.current
+    val scope = rememberCoroutineScope()
+    val pagerState = rememberPagerState(pageCount = { 5 })
+
+    BackHandler(enabled = pagerState.currentPage > 0) {
+        scope.launch {
+            pagerState.animateScrollToPage(pagerState.currentPage - 1)
+        }
+    }
+
     val selectedCampus = remember(state.onboardingCampusId) {
         SeedData.campusById(state.onboardingCampusId)
     }
@@ -77,6 +98,7 @@ fun OnboardingScreen(
     val canContinue = state.campusVerified &&
         state.onboardingInterests.size >= 3 &&
         state.onboardingName.trim().isNotEmpty()
+
     val initials = state.onboardingName.trim()
         .split(Regex("\\s+"))
         .mapNotNull { it.firstOrNull()?.uppercaseChar() }
@@ -95,343 +117,772 @@ fun OnboardingScreen(
         unfocusedPlaceholderColor = scheme.onSurfaceVariant,
     )
 
+    val progressFraction by animateFloatAsState(
+        targetValue = (pagerState.currentPage + 1) / 5f,
+        label = "onboarding_progress"
+    )
+
     Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.TopCenter) {
         Column(
             modifier = Modifier
                 .widthIn(max = 520.dp)
                 .fillMaxSize()
-                .verticalScroll(rememberScrollState())
+                .imePadding()
                 .navigationBarsPadding()
-                .padding(bottom = 32.dp),
-            verticalArrangement = Arrangement.spacedBy(16.dp)
+                .padding(horizontal = 16.dp, vertical = 10.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp)
         ) {
-            ScreenHeader(
-                title = stringResource(R.string.onboarding_title),
-                eyebrow = stringResource(R.string.onboarding_eyebrow),
-                subtitle = stringResource(R.string.onboarding_subtitle),
-                onAbout = onOpenAbout
-            )
+            // Compact Top Wordmark + Step Indicator
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(44.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween
+            ) {
+                Wordmark(compact = true)
+                Surface(
+                    shape = RoundedCornerShape(999.dp),
+                    color = vibeColors.glassFill,
+                    border = BorderStroke(1.dp, vibeColors.glassBorder)
+                ) {
+                    Text(
+                        text = "Step ${pagerState.currentPage + 1} of 5",
+                        style = MaterialTheme.typography.labelLarge,
+                        color = scheme.primary,
+                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp)
+                    )
+                }
+            }
 
-            GlassCard(modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp)) {
-                Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+            // Segmented animated progress bar
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(6.dp)
+            ) {
+                repeat(5) { idx ->
+                    val filled = idx <= pagerState.currentPage
+                    val barColor by animateColorAsState(
+                        targetValue = if (filled) vibeColors.seedLime else scheme.surfaceContainerHigh,
+                        label = "step_segment_$idx"
+                    )
+                    Box(
+                        modifier = Modifier
+                            .weight(1f)
+                            .height(5.dp)
+                            .clip(RoundedCornerShape(999.dp))
+                            .background(barColor)
+                            .clickable {
+                                scope.launch { pagerState.animateScrollToPage(idx) }
+                            }
+                    )
+                }
+            }
+
+            // 5 Interactive Micro-Slides (no full-page exam form)
+            HorizontalPager(
+                state = pagerState,
+                modifier = Modifier
+                    .weight(1f)
+                    .fillMaxWidth()
+                    .testTag("onboarding_pager")
+            ) { page ->
+                when (page) {
+                    0 -> CampusSlide(
+                        selectedCampusId = state.onboardingCampusId,
+                        onSelectCampus = { id ->
+                            viewModel.selectCampus(id)
+                        }
+                    )
+                    1 -> EmailVerificationSlide(
+                        selectedCampus = selectedCampus,
+                        email = state.onboardingEmail,
+                        checking = state.checkingCampus,
+                        verified = state.campusVerified,
+                        googleMatched = state.googleEmailMatchedCampus,
+                        fieldColors = fieldColors,
+                        onEmailChange = { viewModel.setOnboardingEmail(it) },
+                        onVerify = { viewModel.verifyDemoCampus() }
+                    )
+                    2 -> PersonaStudioSlide(
+                        initials = initials,
+                        name = state.onboardingName,
+                        pseudonym = state.onboardingPseudonym,
+                        avatarTone = state.onboardingAvatarTone,
+                        fieldColors = fieldColors,
+                        onNameChange = { viewModel.setOnboardingName(it) },
+                        onPseudonymChange = { viewModel.setOnboardingPseudonym(it) },
+                        onShufflePseudonym = { viewModel.shuffleOnboardingPseudonym() },
+                        onToneChange = { viewModel.setOnboardingAvatarTone(it) }
+                    )
+                    3 -> AcademicMoodSlide(
+                        year = state.onboardingYear,
+                        major = state.onboardingMajor,
+                        lookingFor = state.onboardingLookingFor,
+                        bio = state.onboardingBio,
+                        fieldColors = fieldColors,
+                        onYearChange = { viewModel.setOnboardingYear(it) },
+                        onMajorChange = { viewModel.setOnboardingMajor(it) },
+                        onLookingForChange = { viewModel.setOnboardingLookingFor(it) },
+                        onBioChange = { viewModel.setOnboardingBio(it) }
+                    )
+                    else -> InterestsLaunchSlide(
+                        selectedInterests = state.onboardingInterests,
+                        campusVerified = state.campusVerified,
+                        hasName = state.onboardingName.trim().isNotEmpty(),
+                        onToggleInterest = { viewModel.toggleOnboardingInterest(it) },
+                        onJumpToVerify = {
+                            scope.launch { pagerState.animateScrollToPage(1) }
+                        },
+                        onJumpToPersona = {
+                            scope.launch { pagerState.animateScrollToPage(2) }
+                        }
+                    )
+                }
+            }
+
+            // Pinned Back / Next or Launch Footer
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(bottom = 8.dp),
+                horizontalArrangement = Arrangement.spacedBy(10.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                if (pagerState.currentPage > 0) {
+                    VibeButton(
+                        label = "Back",
+                        icon = Icons.AutoMirrored.Rounded.ArrowBack,
+                        variant = VibeButtonVariant.Outline,
+                        onClick = {
+                            scope.launch { pagerState.animateScrollToPage(pagerState.currentPage - 1) }
+                        },
+                        modifier = Modifier.weight(0.9f)
+                    )
+                }
+
+                if (pagerState.currentPage < 4) {
+                    val stepHint = when (pagerState.currentPage) {
+                        0 -> "Next: Verify email"
+                        1 -> if (state.campusVerified) "Next: Vibe persona" else "Next"
+                        2 -> "Next: Branch & mood"
+                        else -> "Next: Interests"
+                    }
+                    VibeButton(
+                        label = stepHint,
+                        icon = Icons.AutoMirrored.Rounded.ArrowForward,
+                        onClick = {
+                            scope.launch { pagerState.animateScrollToPage(pagerState.currentPage + 1) }
+                        },
+                        modifier = Modifier
+                            .weight(1.4f)
+                            .testTag("onboarding_next_button")
+                    )
+                } else {
+                    VibeButton(
+                        label = if (canContinue) "Enter Campus Live" else "Pick 3+ & verify email",
+                        icon = Icons.AutoMirrored.Rounded.ArrowForward,
+                        enabled = canContinue,
+                        onClick = { viewModel.completeOnboarding() },
+                        modifier = Modifier
+                            .weight(1.6f)
+                            .testTag("complete_onboarding_button")
+                    )
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun CampusSlide(
+    selectedCampusId: String,
+    onSelectCampus: (String) -> Unit,
+) {
+    val scheme = MaterialTheme.colorScheme
+    Column(
+        modifier = Modifier.fillMaxSize(),
+        verticalArrangement = Arrangement.spacedBy(12.dp)
+    ) {
+        Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+            Eyebrow("SLIDE 1 · YOUR CAMPUS")
+            Text(
+                text = "Pick your campus space.",
+                style = MaterialTheme.typography.headlineSmall,
+                color = scheme.onSurface
+            )
+            Text(
+                text = "Your Pulse feed, Hubs, and Discover cards sync live with students here.",
+                style = MaterialTheme.typography.bodyMedium,
+                color = scheme.onSurfaceVariant
+            )
+        }
+
+        LazyColumn(
+            modifier = Modifier.weight(1f),
+            verticalArrangement = Arrangement.spacedBy(8.dp),
+            contentPadding = PaddingValues(bottom = 8.dp)
+        ) {
+            items(SeedData.CAMPUSES, key = { it.id }) { campus ->
+                val selected = campus.id == selectedCampusId
+                Surface(
+                    shape = RoundedCornerShape(18.dp),
+                    color = if (selected) scheme.primaryContainer else scheme.surfaceContainerLow,
+                    border = BorderStroke(
+                        width = 1.dp,
+                        color = if (selected) scheme.primary else scheme.outlineVariant
+                    ),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(18.dp))
+                        .clickable { onSelectCampus(campus.id) }
+                        .testTag("campus_option_${campus.id}")
+                ) {
                     Row(
+                        modifier = Modifier.padding(horizontal = 14.dp, vertical = 12.dp),
                         verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(10.dp)
+                        horizontalArrangement = Arrangement.spacedBy(12.dp)
                     ) {
                         Box(
                             modifier = Modifier
-                                .size(44.dp)
+                                .size(38.dp)
                                 .clip(CircleShape)
-                                .background(scheme.primaryContainer),
+                                .background(if (selected) scheme.primary else scheme.surfaceContainerHigh),
                             contentAlignment = Alignment.Center
                         ) {
                             Icon(
-                                imageVector = Icons.Outlined.LocationOn,
+                                imageVector = Icons.Outlined.School,
                                 contentDescription = null,
+                                tint = if (selected) scheme.onPrimary else scheme.onSurfaceVariant,
+                                modifier = Modifier.size(18.dp)
+                            )
+                        }
+                        Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                            Text(
+                                text = campus.name,
+                                style = MaterialTheme.typography.titleMedium,
+                                color = if (selected) scheme.onPrimaryContainer else scheme.onSurface,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                            Text(
+                                text = "${campus.location} · @${campus.domain}",
+                                style = MaterialTheme.typography.labelMedium,
+                                color = if (selected) scheme.onPrimaryContainer.copy(alpha = 0.85f) else scheme.onSurfaceVariant
+                            )
+                        }
+                        if (selected) {
+                            Icon(
+                                imageVector = Icons.Rounded.Check,
+                                contentDescription = "Selected campus",
                                 tint = scheme.onPrimaryContainer,
                                 modifier = Modifier.size(20.dp)
                             )
                         }
-                        Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                            Eyebrow("CAMPUS COMMUNITY")
-                            Text(
-                                text = selectedCampus.name,
-                                style = MaterialTheme.typography.titleLarge,
-                                color = scheme.onSurface
-                            )
-                            Text(
-                                text = "${selectedCampus.location} · @${selectedCampus.domain}",
-                                style = MaterialTheme.typography.labelMedium,
-                                color = scheme.onSurfaceVariant
-                            )
-                        }
-                        VibeChip(
-                            label = "Choose",
-                            icon = Icons.Outlined.SwapHoriz,
-                            onClick = { campusPickerOpen = true },
-                            modifier = Modifier.testTag("change_campus_button")
-                        )
-                    }
-
-                    Text(
-                        text = "Enter any .edu, .ac.in, or @coet.in campus email to join this campus feed.",
-                        style = MaterialTheme.typography.labelMedium,
-                        color = scheme.onSurfaceVariant
-                    )
-
-                    Text("Campus email", style = MaterialTheme.typography.labelLarge, color = scheme.onSurface)
-                    OutlinedTextField(
-                        value = state.onboardingEmail,
-                        onValueChange = { viewModel.setOnboardingEmail(it) },
-                        placeholder = { Text("you@${selectedCampus.domain} or .edu / .ac.in") },
-                        singleLine = true,
-                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Email),
-                        shape = RoundedCornerShape(20.dp),
-                        colors = fieldColors,
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .testTag("onboarding_email_input")
-                    )
-
-                    Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(8.dp)
-                    ) {
-                        Icon(
-                            imageVector = if (state.campusVerified) Icons.Outlined.CheckCircle else Icons.Outlined.Info,
-                            contentDescription = null,
-                            tint = if (state.campusVerified) scheme.primary else scheme.onSurfaceVariant,
-                            modifier = Modifier.size(18.dp)
-                        )
-                        Text(
-                            text = if (state.campusVerified) {
-                                "Campus domain verified · email stays private"
-                            } else {
-                                "Your email is stored privately in your account and hidden from other students."
-                            },
-                            style = MaterialTheme.typography.labelMedium,
-                            color = scheme.onSurfaceVariant,
-                            modifier = Modifier.weight(1f)
-                        )
-                    }
-
-                    VibeButton(
-                        label = if (state.checkingCampus) "Checking…" else if (state.campusVerified) "Verified (.edu / .ac.in / @coet.in)" else "Verify campus email",
-                        variant = if (state.campusVerified) VibeButtonVariant.Tonal else VibeButtonVariant.Primary,
-                        enabled = !state.checkingCampus,
-                        onClick = { viewModel.verifyDemoCampus() },
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .testTag("verify_campus_button")
-                    )
-                }
-            }
-
-            GlassCard(modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp)) {
-                Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.SpaceBetween
-                    ) {
-                        Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                            Eyebrow("YOUR LIVE CAMPUS CARD")
-                            Text(
-                                text = "A few details help people say hello.",
-                                style = MaterialTheme.typography.titleLarge,
-                                color = scheme.onSurface
-                            )
-                        }
-                        VibeAvatar(
-                            initials = initials,
-                            size = 48.dp,
-                            toneKey = state.onboardingAvatarTone
-                        )
-                    }
-
-                    Text("Display name", style = MaterialTheme.typography.labelLarge, color = scheme.onSurface)
-                    OutlinedTextField(
-                        value = state.onboardingName,
-                        onValueChange = { viewModel.setOnboardingName(it) },
-                        placeholder = { Text("Name you want to use") },
-                        singleLine = true,
-                        shape = RoundedCornerShape(20.dp),
-                        colors = fieldColors,
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .testTag("onboarding_name_input")
-                    )
-
-                    Text("Masked pseudonym (Stage 1)", style = MaterialTheme.typography.labelLarge, color = scheme.onSurface)
-                    OutlinedTextField(
-                        value = state.onboardingPseudonym,
-                        onValueChange = { viewModel.setOnboardingPseudonym(it) },
-                        placeholder = { Text("e.g. Quiet Comet") },
-                        singleLine = true,
-                        shape = RoundedCornerShape(20.dp),
-                        colors = fieldColors,
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .testTag("onboarding_pseudonym_input")
-                    )
-
-                    Text("Year of study", style = MaterialTheme.typography.labelLarge, color = scheme.onSurface)
-                    FlowRow(
-                        horizontalArrangement = Arrangement.spacedBy(8.dp),
-                        verticalArrangement = Arrangement.spacedBy(8.dp)
-                    ) {
-                        SeedData.YEARS.forEach { yr ->
-                            VibeChip(
-                                label = yr,
-                                selected = state.onboardingYear == yr,
-                                onClick = { viewModel.setOnboardingYear(yr) }
-                            )
-                        }
-                    }
-
-                    Text("Branch or major", style = MaterialTheme.typography.labelLarge, color = scheme.onSurface)
-                    OutlinedTextField(
-                        value = state.onboardingMajor,
-                        onValueChange = { viewModel.setOnboardingMajor(it) },
-                        placeholder = { Text("e.g. Computer Science") },
-                        singleLine = true,
-                        shape = RoundedCornerShape(20.dp),
-                        colors = fieldColors,
-                        modifier = Modifier.fillMaxWidth()
-                    )
-
-                    Text("What are you looking for?", style = MaterialTheme.typography.labelLarge, color = scheme.onSurface)
-                    OutlinedTextField(
-                        value = state.onboardingLookingFor,
-                        onValueChange = { viewModel.setOnboardingLookingFor(it.take(160)) },
-                        placeholder = { Text("e.g. Study partners, hackathon teammates, coffee walks") },
-                        singleLine = true,
-                        shape = RoundedCornerShape(20.dp),
-                        colors = fieldColors,
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .testTag("onboarding_looking_for_input")
-                    )
-
-                    Text("Bio", style = MaterialTheme.typography.labelLarge, color = scheme.onSurface)
-                    OutlinedTextField(
-                        value = state.onboardingBio,
-                        onValueChange = { viewModel.setOnboardingBio(it.take(180)) },
-                        placeholder = { Text("A small thing you'd love to find on campus…") },
-                        minLines = 3,
-                        maxLines = 4,
-                        shape = RoundedCornerShape(20.dp),
-                        colors = fieldColors,
-                        modifier = Modifier.fillMaxWidth()
-                    )
-
-                    Text("Avatar tone", style = MaterialTheme.typography.labelLarge, color = scheme.onSurface)
-                    FlowRow(
-                        horizontalArrangement = Arrangement.spacedBy(8.dp),
-                        verticalArrangement = Arrangement.spacedBy(8.dp)
-                    ) {
-                        AvatarTone.entries.forEach { tone ->
-                            VibeChip(
-                                label = tone.label,
-                                selected = state.onboardingAvatarTone == tone.key,
-                                onClick = { viewModel.setOnboardingAvatarTone(tone.key) }
-                            )
-                        }
-                    }
-
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Text("Choose your interests", style = MaterialTheme.typography.labelLarge, color = scheme.onSurface)
-                        Text(
-                            text = "${state.onboardingInterests.size} selected · 3 min",
-                            style = MaterialTheme.typography.labelMedium,
-                            color = scheme.onSurfaceVariant
-                        )
-                    }
-                    FlowRow(
-                        horizontalArrangement = Arrangement.spacedBy(8.dp),
-                        verticalArrangement = Arrangement.spacedBy(8.dp)
-                    ) {
-                        SeedData.INTEREST_OPTIONS.forEach { interest ->
-                            VibeChip(
-                                label = interest,
-                                selected = interest in state.onboardingInterests,
-                                onClick = { viewModel.toggleOnboardingInterest(interest) },
-                                modifier = Modifier.testTag("interest_chip_$interest")
-                            )
-                        }
                     }
                 }
             }
-
-            VibeButton(
-                label = "Step into Vibe",
-                icon = Icons.AutoMirrored.Rounded.ArrowForward,
-                enabled = canContinue,
-                onClick = { viewModel.completeOnboarding() },
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(horizontal = 16.dp)
-                    .testTag("complete_onboarding_button")
-            )
-
-            Text(
-                text = "Your campus card appears live in Discover without your email address.",
-                style = MaterialTheme.typography.labelMedium,
-                color = scheme.onSurfaceVariant,
-                textAlign = TextAlign.Center,
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(horizontal = 24.dp)
-            )
-            Spacer(Modifier.height(8.dp))
         }
     }
+}
 
-    if (campusPickerOpen) {
-        AlertDialog(
-            onDismissRequest = { campusPickerOpen = false },
-            containerColor = scheme.surfaceContainer,
-            title = { Text("Select your campus") },
-            text = {
-                Column(
-                    modifier = Modifier.verticalScroll(rememberScrollState()),
-                    verticalArrangement = Arrangement.spacedBy(8.dp)
-                ) {
-                    SeedData.CAMPUSES.forEach { campus ->
-                        val isSelected = campus.id == state.onboardingCampusId
-                        Surface(
-                            shape = RoundedCornerShape(16.dp),
-                            color = if (isSelected) scheme.primaryContainer else scheme.surfaceContainerLow,
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .clip(RoundedCornerShape(16.dp))
-                                .clickable {
-                                    viewModel.selectCampus(campus.id)
-                                    campusPickerOpen = false
-                                }
-                                .testTag("campus_option_${campus.id}")
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun EmailVerificationSlide(
+    selectedCampus: CampusInfo,
+    email: String,
+    checking: Boolean,
+    verified: Boolean,
+    googleMatched: Boolean,
+    fieldColors: TextFieldColors,
+    onEmailChange: (String) -> Unit,
+    onVerify: () -> Unit,
+) {
+    val scheme = MaterialTheme.colorScheme
+    val vibeColors = LocalVibeColors.current
+
+    Column(
+        modifier = Modifier.fillMaxSize(),
+        verticalArrangement = Arrangement.spacedBy(14.dp)
+    ) {
+        Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+            Eyebrow("SLIDE 2 · CAMPUS GATE")
+            Text(
+                text = "Verify your student email.",
+                style = MaterialTheme.typography.headlineSmall,
+                color = scheme.onSurface
+            )
+            Text(
+                text = "Supports .edu, .ac.in, and @coet.in domains. Never shown to peers.",
+                style = MaterialTheme.typography.bodyMedium,
+                color = scheme.onSurfaceVariant
+            )
+        }
+
+        GlassCard(
+            modifier = Modifier.fillMaxWidth(),
+            contentPadding = PaddingValues(16.dp)
+        ) {
+            Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                if (googleMatched && verified) {
+                    Surface(
+                        shape = RoundedCornerShape(999.dp),
+                        color = scheme.primaryContainer
+                    ) {
+                        Row(
+                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(6.dp)
                         ) {
-                            Row(
-                                modifier = Modifier.padding(horizontal = 14.dp, vertical = 12.dp),
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.SpaceBetween
-                            ) {
-                                Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                                    Text(
-                                        text = campus.name,
-                                        style = MaterialTheme.typography.labelLarge,
-                                        color = if (isSelected) scheme.onPrimaryContainer else scheme.onSurface
-                                    )
-                                    Text(
-                                        text = "${campus.location} · @${campus.domain}",
-                                        style = MaterialTheme.typography.labelMedium,
-                                        color = if (isSelected) scheme.onPrimaryContainer.copy(alpha = 0.8f) else scheme.onSurfaceVariant
-                                    )
-                                }
-                                if (isSelected) {
-                                    Icon(
-                                        imageVector = Icons.Rounded.Check,
-                                        contentDescription = "Selected campus",
-                                        tint = scheme.onPrimaryContainer,
-                                        modifier = Modifier.size(18.dp)
-                                    )
-                                }
-                            }
+                            Icon(
+                                imageVector = Icons.Outlined.CheckCircle,
+                                contentDescription = null,
+                                tint = scheme.onPrimaryContainer,
+                                modifier = Modifier.size(16.dp)
+                            )
+                            Text(
+                                text = "Matched from your signed-in Google account",
+                                style = MaterialTheme.typography.labelMedium,
+                                color = scheme.onPrimaryContainer,
+                                fontWeight = FontWeight.SemiBold
+                            )
                         }
                     }
                 }
-            },
-            confirmButton = {
+
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    Icon(
+                        imageVector = Icons.Outlined.Lock,
+                        contentDescription = null,
+                        tint = scheme.primary,
+                        modifier = Modifier.size(18.dp)
+                    )
+                    Text(
+                        text = "${selectedCampus.name} (@${selectedCampus.domain})",
+                        style = MaterialTheme.typography.labelLarge,
+                        color = scheme.primary
+                    )
+                }
+
+                OutlinedTextField(
+                    value = email,
+                    onValueChange = onEmailChange,
+                    placeholder = { Text("you@${selectedCampus.domain}") },
+                    singleLine = true,
+                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Email),
+                    shape = RoundedCornerShape(18.dp),
+                    colors = fieldColors,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("onboarding_email_input")
+                )
+
+                FlowRow(
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    listOf(selectedCampus.domain, "iitb.ac.in", "coet.in").distinct().forEach { domain ->
+                        VibeChip(
+                            label = "@$domain",
+                            selected = email.endsWith("@$domain", ignoreCase = true),
+                            onClick = {
+                                val local = email.substringBefore("@").ifBlank { "student" }
+                                onEmailChange("$local@$domain")
+                            }
+                        )
+                    }
+                }
+
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    Icon(
+                        imageVector = Icons.Outlined.CheckCircle,
+                        contentDescription = null,
+                        tint = if (verified) vibeColors.seedLime else scheme.onSurfaceVariant,
+                        modifier = Modifier.size(18.dp)
+                    )
+                    Text(
+                        text = if (verified) "Verified! Your campus email stays private." else "Tap Verify once your campus domain looks right.",
+                        style = MaterialTheme.typography.labelMedium,
+                        color = if (verified) vibeColors.seedLime else scheme.onSurfaceVariant
+                    )
+                }
+
                 VibeButton(
-                    label = "Close",
-                    variant = VibeButtonVariant.Outline,
-                    onClick = { campusPickerOpen = false }
+                    label = if (checking) "Checking…" else if (verified) "Verified (.edu / .ac.in / @coet.in)" else "Verify campus email",
+                    variant = if (verified) VibeButtonVariant.Tonal else VibeButtonVariant.Primary,
+                    enabled = !checking,
+                    onClick = onVerify,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("verify_campus_button")
                 )
             }
+        }
+    }
+}
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun PersonaStudioSlide(
+    initials: String,
+    name: String,
+    pseudonym: String,
+    avatarTone: String,
+    fieldColors: TextFieldColors,
+    onNameChange: (String) -> Unit,
+    onPseudonymChange: (String) -> Unit,
+    onShufflePseudonym: () -> Unit,
+    onToneChange: (String) -> Unit,
+) {
+    val scheme = MaterialTheme.colorScheme
+
+    Column(
+        modifier = Modifier.fillMaxSize(),
+        verticalArrangement = Arrangement.spacedBy(12.dp)
+    ) {
+        Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+            Eyebrow("SLIDE 3 · VIBE PERSONA")
+            Text(
+                text = "Design your campus card.",
+                style = MaterialTheme.typography.headlineSmall,
+                color = scheme.onSurface
+            )
+        }
+
+        // Live updating card preview
+        GlassCard(
+            modifier = Modifier.fillMaxWidth(),
+            contentPadding = PaddingValues(14.dp)
+        ) {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(12.dp)
+            ) {
+                VibeAvatar(
+                    initials = initials,
+                    size = 52.dp,
+                    toneKey = avatarTone
+                )
+                Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                    Text(
+                        text = name.ifBlank { "Your Name" },
+                        style = MaterialTheme.typography.titleLarge,
+                        color = scheme.onSurface,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                    Text(
+                        text = "Stage 1 mask: ${pseudonym.ifBlank { "Quiet Comet" }}",
+                        style = MaterialTheme.typography.labelLarge,
+                        color = scheme.primary,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
+            }
+        }
+
+        Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+            Text("Display name", style = MaterialTheme.typography.labelLarge, color = scheme.onSurface)
+            OutlinedTextField(
+                value = name,
+                onValueChange = onNameChange,
+                placeholder = { Text("Name shown after mutual consent") },
+                singleLine = true,
+                shape = RoundedCornerShape(18.dp),
+                colors = fieldColors,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .testTag("onboarding_name_input")
+            )
+        }
+
+        Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+            Text("Masked pseudonym (Discover & Confessions)", style = MaterialTheme.typography.labelLarge, color = scheme.onSurface)
+            OutlinedTextField(
+                value = pseudonym,
+                onValueChange = onPseudonymChange,
+                placeholder = { Text("e.g. Quiet Comet") },
+                singleLine = true,
+                trailingIcon = {
+                    IconButton(onClick = onShufflePseudonym) {
+                        Icon(
+                            imageVector = Icons.Outlined.Casino,
+                            contentDescription = "Shuffle pseudonym",
+                            tint = scheme.primary
+                        )
+                    }
+                },
+                shape = RoundedCornerShape(18.dp),
+                colors = fieldColors,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .testTag("onboarding_pseudonym_input")
+            )
+        }
+
+        Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+            Text("Avatar glow tone", style = MaterialTheme.typography.labelLarge, color = scheme.onSurface)
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                AvatarTone.entries.forEach { tone ->
+                    val selected = avatarTone == tone.key
+                    val dotColor = when (tone) {
+                        AvatarTone.VIOLET -> scheme.primary
+                        AvatarTone.DEEP -> scheme.primaryContainer
+                        AvatarTone.SLATE -> scheme.surfaceContainerHighest
+                    }
+                    Surface(
+                        shape = RoundedCornerShape(16.dp),
+                        color = if (selected) scheme.primaryContainer else scheme.surfaceContainerLow,
+                        border = BorderStroke(1.dp, if (selected) scheme.primary else scheme.outline),
+                        modifier = Modifier
+                            .weight(1f)
+                            .height(48.dp)
+                            .clip(RoundedCornerShape(16.dp))
+                            .clickable { onToneChange(tone.key) }
+                    ) {
+                        Row(
+                            modifier = Modifier.padding(horizontal = 10.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.Center
+                        ) {
+                            Box(
+                                modifier = Modifier
+                                    .size(16.dp)
+                                    .clip(CircleShape)
+                                    .background(dotColor)
+                                    .border(1.dp, scheme.outline, CircleShape)
+                            )
+                            Spacer(Modifier.width(6.dp))
+                            Text(
+                                text = tone.label.substringBefore(" "),
+                                style = MaterialTheme.typography.labelLarge,
+                                color = if (selected) scheme.onPrimaryContainer else scheme.onSurface,
+                                maxLines = 1
+                            )
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun AcademicMoodSlide(
+    year: String,
+    major: String,
+    lookingFor: String,
+    bio: String,
+    fieldColors: TextFieldColors,
+    onYearChange: (String) -> Unit,
+    onMajorChange: (String) -> Unit,
+    onLookingForChange: (String) -> Unit,
+    onBioChange: (String) -> Unit,
+) {
+    val scheme = MaterialTheme.colorScheme
+
+    Column(
+        modifier = Modifier.fillMaxSize(),
+        verticalArrangement = Arrangement.spacedBy(10.dp)
+    ) {
+        Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+            Eyebrow("SLIDE 4 · CONTEXT")
+            Text(
+                text = "Quick campus snapshot.",
+                style = MaterialTheme.typography.headlineSmall,
+                color = scheme.onSurface
+            )
+        }
+
+        Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+            Text("Year of study", style = MaterialTheme.typography.labelLarge, color = scheme.onSurface)
+            FlowRow(
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                verticalArrangement = Arrangement.spacedBy(6.dp)
+            ) {
+                SeedData.YEARS.take(5).forEach { yr ->
+                    VibeChip(
+                        label = yr,
+                        selected = year == yr,
+                        onClick = { onYearChange(yr) }
+                    )
+                }
+            }
+        }
+
+        Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+            Text("Branch or major", style = MaterialTheme.typography.labelLarge, color = scheme.onSurface)
+            OutlinedTextField(
+                value = major,
+                onValueChange = onMajorChange,
+                placeholder = { Text("e.g. Computer Science") },
+                singleLine = true,
+                shape = RoundedCornerShape(18.dp),
+                colors = fieldColors,
+                modifier = Modifier.fillMaxWidth()
+            )
+            FlowRow(
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                verticalArrangement = Arrangement.spacedBy(6.dp)
+            ) {
+                SeedData.MAJOR_SUGGESTIONS.take(4).forEach { suggestion ->
+                    VibeChip(
+                        label = suggestion,
+                        selected = major.equals(suggestion, ignoreCase = true),
+                        onClick = { onMajorChange(suggestion) }
+                    )
+                }
+            }
+        }
+
+        Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+            Text("What are you looking for?", style = MaterialTheme.typography.labelLarge, color = scheme.onSurface)
+            OutlinedTextField(
+                value = lookingFor,
+                onValueChange = { onLookingForChange(it.take(160)) },
+                placeholder = { Text("Study partners, build crew, coffee walks") },
+                singleLine = true,
+                shape = RoundedCornerShape(18.dp),
+                colors = fieldColors,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .testTag("onboarding_looking_for_input")
+            )
+            FlowRow(
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                verticalArrangement = Arrangement.spacedBy(6.dp)
+            ) {
+                SeedData.LOOKING_FOR_SUGGESTIONS.take(3).forEach { mood ->
+                    VibeChip(
+                        label = mood,
+                        selected = lookingFor.equals(mood, ignoreCase = true),
+                        onClick = { onLookingForChange(mood) }
+                    )
+                }
+            }
+        }
+
+        OutlinedTextField(
+            value = bio,
+            onValueChange = { onBioChange(it.take(180)) },
+            placeholder = { Text("1-line bio (optional)…") },
+            singleLine = true,
+            shape = RoundedCornerShape(18.dp),
+            colors = fieldColors,
+            modifier = Modifier.fillMaxWidth()
         )
+    }
+}
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun InterestsLaunchSlide(
+    selectedInterests: Set<String>,
+    campusVerified: Boolean,
+    hasName: Boolean,
+    onToggleInterest: (String) -> Unit,
+    onJumpToVerify: () -> Unit,
+    onJumpToPersona: () -> Unit,
+) {
+    val scheme = MaterialTheme.colorScheme
+    val vibeColors = LocalVibeColors.current
+    val readyCount = selectedInterests.size
+
+    Column(
+        modifier = Modifier.fillMaxSize(),
+        verticalArrangement = Arrangement.spacedBy(12.dp)
+    ) {
+        Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+            Eyebrow("SLIDE 5 · MATCHING & LAUNCH")
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween
+            ) {
+                Text(
+                    text = "Pick 3+ interests.",
+                    style = MaterialTheme.typography.headlineSmall,
+                    color = scheme.onSurface
+                )
+                Surface(
+                    shape = RoundedCornerShape(999.dp),
+                    color = if (readyCount >= 3) vibeColors.seedLime.copy(alpha = 0.18f) else scheme.surfaceContainerHigh,
+                    border = BorderStroke(1.dp, if (readyCount >= 3) vibeColors.seedLime else scheme.outline)
+                ) {
+                    Text(
+                        text = if (readyCount >= 3) "$readyCount unlocked ✓" else "$readyCount / 3 needed",
+                        style = MaterialTheme.typography.labelLarge,
+                        color = if (readyCount >= 3) vibeColors.seedLime else scheme.onSurfaceVariant,
+                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp)
+                    )
+                }
+            }
+            Text(
+                text = "Used to rank shared campus Vibes, Hubs, and Discover matches.",
+                style = MaterialTheme.typography.bodyMedium,
+                color = scheme.onSurfaceVariant
+            )
+        }
+
+        GlassCard(
+            modifier = Modifier.fillMaxWidth(),
+            contentPadding = PaddingValues(14.dp)
+        ) {
+            FlowRow(
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                SeedData.INTEREST_OPTIONS.forEach { interest ->
+                    VibeChip(
+                        label = interest,
+                        selected = interest in selectedInterests,
+                        onClick = { onToggleInterest(interest) },
+                        modifier = Modifier.testTag("interest_chip_$interest")
+                    )
+                }
+            }
+        }
+
+        if (!campusVerified || !hasName) {
+            GlassCard(
+                modifier = Modifier.fillMaxWidth(),
+                contentPadding = PaddingValues(12.dp)
+            ) {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text(
+                        text = when {
+                            !campusVerified -> "Campus email verification in Slide 2 is required before entering."
+                            else -> "Add a display name in Slide 3 before entering."
+                        },
+                        style = MaterialTheme.typography.labelMedium,
+                        color = scheme.error
+                    )
+                    VibeButton(
+                        label = if (!campusVerified) "Go to email check (Slide 2)" else "Go to display name (Slide 3)",
+                        variant = VibeButtonVariant.Tonal,
+                        onClick = { if (!campusVerified) onJumpToVerify() else onJumpToPersona() },
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                }
+            }
+        } else {
+            Text(
+                text = "All set! Your email remains strictly private in your account.",
+                style = MaterialTheme.typography.labelMedium,
+                color = vibeColors.seedLime,
+                fontWeight = FontWeight.Medium
+            )
+        }
     }
 }

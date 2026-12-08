@@ -3,19 +3,15 @@ package com.example.ui.auth
 import android.app.Activity
 import android.content.Context
 import android.util.Log
-import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.RepeatMode
+import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.core.animateFloat
 import androidx.compose.animation.core.infiniteRepeatable
 import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.animation.core.tween
-import androidx.compose.animation.fadeIn
-import androidx.compose.animation.fadeOut
-import androidx.compose.animation.slideInVertically
-import androidx.compose.animation.slideOutVertically
-import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.Image
@@ -34,24 +30,26 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.navigationBarsPadding
-import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
-import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.pager.HorizontalPager
+import androidx.compose.foundation.pager.rememberPagerState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.automirrored.rounded.ArrowForward
-import androidx.compose.material.icons.outlined.AutoAwesome
+import androidx.compose.material.icons.outlined.FavoriteBorder
 import androidx.compose.material.icons.outlined.GraphicEq
 import androidx.compose.material.icons.outlined.Group
 import androidx.compose.material.icons.outlined.Lock
+import androidx.compose.material.icons.outlined.PlayCircle
 import androidx.compose.material.icons.outlined.School
 import androidx.compose.material.icons.outlined.Shield
+import androidx.compose.material.icons.rounded.Favorite
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
@@ -90,6 +88,8 @@ import androidx.credentials.exceptions.GetCredentialCancellationException
 import com.example.R
 import com.example.ui.components.Eyebrow
 import com.example.ui.components.GlassCard
+import com.example.ui.components.VibeIconButton
+import com.example.ui.components.Wordmark
 import com.example.ui.theme.LocalVibeColors
 import com.google.android.libraries.identity.googleid.GetGoogleIdOption
 import com.google.android.libraries.identity.googleid.GetSignInWithGoogleOption
@@ -101,7 +101,6 @@ import com.google.firebase.auth.auth
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.NonCancellable
-import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.tasks.await
 import kotlinx.coroutines.withContext
@@ -214,15 +213,6 @@ fun signOut(
     }
 }
 
-private data class HeroPreviewItem(
-    val badge: String,
-    val title: String,
-    val body: String,
-    val metric: String,
-    val chips: List<String>,
-    val icon: ImageVector,
-)
-
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun AuthScreen(
@@ -237,36 +227,8 @@ fun AuthScreen(
     var isAutoChecking by remember { mutableStateOf(true) }
     var isSigningIn by remember { mutableStateOf(false) }
     var errorMessage by remember { mutableStateOf<String?>(null) }
-    var activePreviewIdx by remember { mutableIntStateOf(0) }
 
-    val previews = remember {
-        listOf(
-            HeroPreviewItem(
-                badge = "LIVE PULSE · 24H VIBES",
-                title = "Library 3rd floor Systems sprint",
-                body = "Matcha Circuit dropped a 6h study Vibe — 14 campus neighbors active nearby.",
-                metric = "4 replies · context DM open",
-                chips = listOf("Study buddies", "24h ephemeral", "Live feed"),
-                icon = Icons.Outlined.GraphicEq
-            ),
-            HeroPreviewItem(
-                badge = "CONSENT-FIRST REVEAL",
-                title = "Stage 1 Masked -> Stage 3 Full",
-                body = "Start masked in Discover or Confessions. Both students must opt in before profiles unveil.",
-                metric = "Stage 1 -> Stage 2 -> Stage 3",
-                chips = listOf("Mutual opt-in", "Balanced replies", "Zero-PII cards"),
-                icon = Icons.Outlined.Lock
-            ),
-            HeroPreviewItem(
-                badge = "HUBS & GEMINI WARMTH",
-                title = "Build / Tech & Custom Campus Hubs",
-                body = "Join campus corners, launch your own Hub, polish drafts, and stream thread recaps.",
-                metric = "9 verified campuses live",
-                chips = listOf("Custom Hubs", "Gemini Icebreakers", "Photo Picker"),
-                icon = Icons.Outlined.Group
-            ),
-        )
-    }
+    val pagerState = rememberPagerState(pageCount = { 3 })
 
     LaunchedEffect(Unit) {
         attemptAutoSignIn(
@@ -283,13 +245,6 @@ fun AuthScreen(
         )
     }
 
-    LaunchedEffect(Unit) {
-        while (true) {
-            delay(3600)
-            activePreviewIdx = (activePreviewIdx + 1) % previews.size
-        }
-    }
-
     val infiniteTransition = rememberInfiniteTransition(label = "auth_hero_glow")
     val glowPhase by infiniteTransition.animateFloat(
         initialValue = 0f,
@@ -300,18 +255,9 @@ fun AuthScreen(
         ),
         label = "glow_phase"
     )
-    val floatOffset by infiniteTransition.animateFloat(
-        initialValue = -4f,
-        targetValue = 4f,
-        animationSpec = infiniteRepeatable(
-            animation = tween(durationMillis = 3200, easing = FastOutSlowInEasing),
-            repeatMode = RepeatMode.Reverse
-        ),
-        label = "preview_float"
-    )
     val pulseScale by infiniteTransition.animateFloat(
-        initialValue = 0.92f,
-        targetValue = 1.08f,
+        initialValue = 0.94f,
+        targetValue = 1.06f,
         animationSpec = infiniteRepeatable(
             animation = tween(durationMillis = 2200, easing = FastOutSlowInEasing),
             repeatMode = RepeatMode.Reverse
@@ -326,18 +272,17 @@ fun AuthScreen(
             .navigationBarsPadding(),
         contentAlignment = Alignment.Center
     ) {
-        // Bold hero glow canvas layered over MeshBackground
         Canvas(modifier = Modifier.fillMaxSize()) {
             val w = size.width
             val h = size.height
             val heroCenter = Offset(
-                x = w * 0.50f + cos(glowPhase) * 34f,
-                y = h * 0.20f + sin(glowPhase) * 22f
+                x = w * 0.50f + cos(glowPhase) * 32f,
+                y = h * 0.22f + sin(glowPhase) * 20f
             )
             drawCircle(
                 brush = Brush.radialGradient(
                     colors = listOf(
-                        scheme.primary.copy(alpha = 0.36f),
+                        scheme.primary.copy(alpha = 0.34f),
                         vibeColors.seedLime.copy(alpha = 0.14f),
                         Color.Transparent
                     ),
@@ -348,13 +293,13 @@ fun AuthScreen(
                 radius = w * 0.85f
             )
             val limeOrb = Offset(
-                x = w * 0.82f - sin(glowPhase) * 26f,
-                y = h * 0.56f + cos(glowPhase) * 24f
+                x = w * 0.82f - sin(glowPhase) * 24f,
+                y = h * 0.62f + cos(glowPhase) * 22f
             )
             drawCircle(
                 brush = Brush.radialGradient(
                     colors = listOf(
-                        vibeColors.seedLime.copy(alpha = 0.22f),
+                        vibeColors.seedLime.copy(alpha = 0.20f),
                         Color.Transparent
                     ),
                     center = limeOrb,
@@ -363,17 +308,10 @@ fun AuthScreen(
                 center = limeOrb,
                 radius = w * 0.55f
             )
-            // Subtle orbital signal rings around top emblem zone
             drawCircle(
                 color = scheme.primary.copy(alpha = 0.14f),
                 radius = 96.dp.toPx() * pulseScale,
-                center = Offset(w * 0.50f, h * 0.15f),
-                style = Stroke(width = 1.dp.toPx())
-            )
-            drawCircle(
-                color = vibeColors.seedLime.copy(alpha = 0.10f),
-                radius = 138.dp.toPx(),
-                center = Offset(w * 0.50f, h * 0.15f),
+                center = Offset(w * 0.50f, h * 0.18f),
                 style = Stroke(width = 1.dp.toPx())
             )
         }
@@ -382,254 +320,139 @@ fun AuthScreen(
             modifier = Modifier
                 .widthIn(max = 480.dp)
                 .fillMaxSize()
-                .verticalScroll(rememberScrollState())
-                .padding(horizontal = 20.dp, vertical = 20.dp),
+                .padding(horizontal = 20.dp, vertical = 14.dp),
             horizontalAlignment = Alignment.CenterHorizontally,
             verticalArrangement = Arrangement.SpaceBetween
         ) {
-            // Top Hero Brand & Headline
-            Column(
-                horizontalAlignment = Alignment.CenterHorizontally,
-                verticalArrangement = Arrangement.spacedBy(14.dp),
-                modifier = Modifier.padding(top = 8.dp)
+            // Top bar: Wordmark + Skip / Status pill
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(48.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween
             ) {
-                Surface(
-                    shape = RoundedCornerShape(999.dp),
-                    color = vibeColors.glassFill,
-                    border = BorderStroke(1.dp, vibeColors.glassBorder)
-                ) {
-                    Row(
-                        modifier = Modifier.padding(horizontal = 14.dp, vertical = 7.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(8.dp)
-                    ) {
-                        Box(
-                            modifier = Modifier
-                                .size(8.dp)
-                                .clip(CircleShape)
-                                .background(vibeColors.seedLime)
-                        )
-                        Text(
-                            text = "LIVE CAMPUS NETWORK",
-                            style = MaterialTheme.typography.labelSmall,
-                            color = scheme.onSurface
-                        )
-                    }
-                }
-
-                Box(
-                    modifier = Modifier
-                        .size(86.dp)
-                        .clip(RoundedCornerShape(26.dp))
-                        .background(
-                            Brush.linearGradient(
-                                listOf(
-                                    scheme.primary.copy(alpha = 0.45f),
-                                    vibeColors.seedLime.copy(alpha = 0.30f)
-                                )
-                            )
-                        )
-                        .padding(3.dp),
-                    contentAlignment = Alignment.Center
-                ) {
-                    Image(
-                        painter = painterResource(id = R.drawable.img_vibe_mark),
-                        contentDescription = "Vibe logo emblem",
-                        contentScale = ContentScale.Crop,
+                Wordmark(compact = true)
+                if (pagerState.currentPage < 2) {
+                    Surface(
+                        shape = RoundedCornerShape(999.dp),
+                        color = vibeColors.glassFill,
+                        border = BorderStroke(1.dp, vibeColors.glassBorder),
                         modifier = Modifier
-                            .fillMaxSize()
-                            .clip(RoundedCornerShape(23.dp))
-                    )
-                }
-
-                Column(
-                    horizontalAlignment = Alignment.CenterHorizontally,
-                    verticalArrangement = Arrangement.spacedBy(8.dp)
-                ) {
-                    Text(
-                        text = "Meet your campus,\none hello at a time.",
-                        style = MaterialTheme.typography.displaySmall,
-                        color = scheme.onSurface,
-                        textAlign = TextAlign.Center
-                    )
-                    Text(
-                        text = "Spontaneous 24h Vibes, shared Hubs, and consent-first identity reveals synced live across students.",
-                        style = MaterialTheme.typography.bodyLarge,
-                        color = scheme.onSurfaceVariant,
-                        textAlign = TextAlign.Center
-                    )
-                }
-            }
-
-            Spacer(Modifier.height(16.dp))
-
-            // Animated Floating Campus Preview Deck
-            Column(
-                modifier = Modifier.fillMaxWidth(),
-                verticalArrangement = Arrangement.spacedBy(10.dp),
-                horizontalAlignment = Alignment.CenterHorizontally
-            ) {
-                Box(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .offset(y = floatOffset.dp)
-                ) {
-                    AnimatedContent(
-                        targetState = activePreviewIdx,
-                        transitionSpec = {
-                            (fadeIn(tween(340)) + slideInVertically(tween(340)) { it / 8 }) togetherWith
-                                (fadeOut(tween(220)) + slideOutVertically(tween(220)) { -it / 8 })
-                        },
-                        label = "hero_preview_carousel"
-                    ) { idx ->
-                        val item = previews[idx]
-                        GlassCard(
-                            modifier = Modifier.fillMaxWidth(),
-                            shape = RoundedCornerShape(26.dp),
-                            contentPadding = PaddingValues(18.dp)
-                        ) {
-                            Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                                Row(
-                                    modifier = Modifier.fillMaxWidth(),
-                                    verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.SpaceBetween
-                                ) {
-                                    Row(
-                                        verticalAlignment = Alignment.CenterVertically,
-                                        horizontalArrangement = Arrangement.spacedBy(8.dp)
-                                    ) {
-                                        Box(
-                                            modifier = Modifier
-                                                .size(34.dp)
-                                                .clip(CircleShape)
-                                                .background(scheme.primaryContainer),
-                                            contentAlignment = Alignment.Center
-                                        ) {
-                                            Icon(
-                                                imageVector = item.icon,
-                                                contentDescription = null,
-                                                tint = scheme.onPrimaryContainer,
-                                                modifier = Modifier.size(18.dp)
-                                            )
-                                        }
-                                        Eyebrow(item.badge)
-                                    }
-                                    Box(
-                                        modifier = Modifier
-                                            .clip(RoundedCornerShape(999.dp))
-                                            .background(vibeColors.seedLime.copy(alpha = 0.16f))
-                                            .border(
-                                                1.dp,
-                                                vibeColors.seedLime.copy(alpha = 0.45f),
-                                                RoundedCornerShape(999.dp)
-                                            )
-                                            .padding(horizontal = 10.dp, vertical = 4.dp)
-                                    ) {
-                                        Text(
-                                            text = "LIVE",
-                                            style = MaterialTheme.typography.labelSmall,
-                                            color = vibeColors.seedLime
-                                        )
-                                    }
-                                }
-
-                                Text(
-                                    text = item.title,
-                                    style = MaterialTheme.typography.titleLarge,
-                                    color = scheme.onSurface
-                                )
-                                Text(
-                                    text = item.body,
-                                    style = MaterialTheme.typography.bodyMedium,
-                                    color = scheme.onSurfaceVariant
-                                )
-
-                                FlowRow(
-                                    horizontalArrangement = Arrangement.spacedBy(6.dp),
-                                    verticalArrangement = Arrangement.spacedBy(6.dp)
-                                ) {
-                                    item.chips.forEach { chip ->
-                                        Surface(
-                                            shape = RoundedCornerShape(999.dp),
-                                            color = scheme.surfaceContainerLow,
-                                            border = BorderStroke(1.dp, scheme.outlineVariant)
-                                        ) {
-                                            Text(
-                                                text = chip,
-                                                style = MaterialTheme.typography.labelMedium,
-                                                color = scheme.onSurface,
-                                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp)
-                                            )
-                                        }
-                                    }
-                                }
-
-                                Row(
-                                    modifier = Modifier.fillMaxWidth(),
-                                    verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.SpaceBetween
-                                ) {
-                                    Text(
-                                        text = item.metric,
-                                        style = MaterialTheme.typography.labelLarge,
-                                        color = scheme.primary
-                                    )
-                                    Icon(
-                                        imageVector = Icons.AutoMirrored.Rounded.ArrowForward,
-                                        contentDescription = null,
-                                        tint = scheme.primary,
-                                        modifier = Modifier.size(16.dp)
-                                    )
-                                }
+                            .clip(RoundedCornerShape(999.dp))
+                            .clickable {
+                                scope.launch { pagerState.animateScrollToPage(2) }
                             }
-                        }
+                            .testTag("auth_skip_button")
+                    ) {
+                        Text(
+                            text = "Skip",
+                            style = MaterialTheme.typography.labelLarge,
+                            color = scheme.onSurface,
+                            modifier = Modifier.padding(horizontal = 14.dp, vertical = 8.dp)
+                        )
                     }
-                }
-
-                // Interactive indicator dots for preview slides
-                Row(
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    previews.indices.forEach { idx ->
-                        val selected = idx == activePreviewIdx
-                        Box(
-                            modifier = Modifier
-                                .height(8.dp)
-                                .width(if (selected) 26.dp else 8.dp)
-                                .clip(RoundedCornerShape(999.dp))
-                                .background(
-                                    if (selected) vibeColors.seedLime else scheme.outline
-                                )
-                                .clickable { activePreviewIdx = idx }
+                } else {
+                    Surface(
+                        shape = RoundedCornerShape(999.dp),
+                        color = vibeColors.seedLime.copy(alpha = 0.16f),
+                        border = BorderStroke(1.dp, vibeColors.seedLime.copy(alpha = 0.45f))
+                    ) {
+                        Text(
+                            text = "READY · 100% FREE",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = vibeColors.seedLime,
+                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp)
                         )
                     }
                 }
             }
 
-            Spacer(Modifier.height(16.dp))
+            // Interactive 3-Slide HorizontalPager
+            HorizontalPager(
+                state = pagerState,
+                modifier = Modifier
+                    .weight(1f)
+                    .fillMaxWidth()
+                    .testTag("auth_slide_pager")
+            ) { page ->
+                when (page) {
+                    0 -> AuthPulseSlide()
+                    1 -> AuthMediaSlide()
+                    else -> AuthConsentSlide()
+                }
+            }
 
-            // Bottom Trust Strip, Error Banner & Google Sign-In CTA
+            // Slide indicators & prev/next controls + Google Sign-In CTA
             Column(
                 modifier = Modifier.fillMaxWidth(),
                 verticalArrangement = Arrangement.spacedBy(12.dp),
                 horizontalAlignment = Alignment.CenterHorizontally
             ) {
-                FlowRow(
-                    horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.CenterHorizontally),
-                    verticalArrangement = Arrangement.spacedBy(8.dp),
-                    modifier = Modifier.fillMaxWidth()
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween
                 ) {
-                    TrustPill(icon = Icons.Outlined.School, label = ".edu / .ac.in / @coet.in")
-                    TrustPill(icon = Icons.Outlined.Shield, label = "Zero-PII discovery")
-                    TrustPill(icon = Icons.Outlined.AutoAwesome, label = "Gemini warmth")
+                    if (pagerState.currentPage > 0) {
+                        VibeIconButton(
+                            icon = Icons.AutoMirrored.Rounded.ArrowBack,
+                            contentDescription = "Previous slide",
+                            onClick = {
+                                scope.launch { pagerState.animateScrollToPage(pagerState.currentPage - 1) }
+                            }
+                        )
+                    } else {
+                        Spacer(Modifier.size(44.dp))
+                    }
+
+                    Row(
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        repeat(3) { idx ->
+                            val selected = idx == pagerState.currentPage
+                            val width by animateDpAsState(
+                                targetValue = if (selected) 28.dp else 8.dp,
+                                label = "auth_dot_width"
+                            )
+                            val dotColor by animateColorAsState(
+                                targetValue = if (selected) vibeColors.seedLime else scheme.outline,
+                                label = "auth_dot_color"
+                            )
+                            Box(
+                                modifier = Modifier
+                                    .height(8.dp)
+                                    .width(width)
+                                    .clip(RoundedCornerShape(999.dp))
+                                    .background(dotColor)
+                                    .clickable {
+                                        scope.launch { pagerState.animateScrollToPage(idx) }
+                                    }
+                            )
+                        }
+                    }
+
+                    if (pagerState.currentPage < 2) {
+                        VibeIconButton(
+                            icon = Icons.AutoMirrored.Rounded.ArrowForward,
+                            contentDescription = "Next slide",
+                            accent = true,
+                            onClick = {
+                                scope.launch { pagerState.animateScrollToPage(pagerState.currentPage + 1) }
+                            },
+                            modifier = Modifier.testTag("auth_next_slide_button")
+                        )
+                    } else {
+                        Spacer(Modifier.size(44.dp))
+                    }
                 }
 
                 if (!errorMessage.isNullOrBlank()) {
                     GlassCard(
                         modifier = Modifier.fillMaxWidth(),
-                        shape = RoundedCornerShape(18.dp),
-                        contentPadding = PaddingValues(14.dp)
+                        shape = RoundedCornerShape(16.dp),
+                        contentPadding = PaddingValues(12.dp)
                     ) {
                         Text(
                             text = errorMessage.orEmpty(),
@@ -643,7 +466,7 @@ fun AuthScreen(
                     Row(
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(10.dp),
-                        modifier = Modifier.padding(vertical = 4.dp)
+                        modifier = Modifier.padding(vertical = 2.dp)
                     ) {
                         CircularProgressIndicator(
                             modifier = Modifier.size(18.dp),
@@ -719,12 +542,416 @@ fun AuthScreen(
                     )
                 }
 
+                FlowRow(
+                    horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.CenterHorizontally),
+                    verticalArrangement = Arrangement.spacedBy(6.dp),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    TrustPill(icon = Icons.Outlined.School, label = ".edu · .ac.in · @coet.in")
+                    TrustPill(icon = Icons.Outlined.Shield, label = "Email stays private")
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun AuthPulseSlide() {
+    val scheme = MaterialTheme.colorScheme
+    val vibeColors = LocalVibeColors.current
+    var liked by remember { mutableStateOf(true) }
+    var activeVibe by remember { mutableIntStateOf(0) }
+    val vibes = remember { listOf("Systems sprint · 6h", "Sunset photo walk · 3h") }
+
+    Column(
+        modifier = Modifier
+            .fillMaxSize()
+            .padding(vertical = 12.dp),
+        horizontalAlignment = Alignment.CenterHorizontally,
+        verticalArrangement = Arrangement.SpaceEvenly
+    ) {
+        Column(
+            horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.spacedBy(10.dp)
+        ) {
+            Eyebrow("LIVE CAMPUS NETWORK")
+            Text(
+                text = "Meet your campus,\none hello at a time.",
+                style = MaterialTheme.typography.displaySmall,
+                color = scheme.onSurface,
+                textAlign = TextAlign.Center
+            )
+            Text(
+                text = "Swipe slides or tap cards below to preview how Vibe works.",
+                style = MaterialTheme.typography.bodyMedium,
+                color = scheme.onSurfaceVariant,
+                textAlign = TextAlign.Center
+            )
+        }
+
+        GlassCard(
+            modifier = Modifier.fillMaxWidth(),
+            shape = RoundedCornerShape(26.dp),
+            contentPadding = PaddingValues(18.dp)
+        ) {
+            Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween
+                ) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        Box(
+                            modifier = Modifier
+                                .size(34.dp)
+                                .clip(CircleShape)
+                                .background(scheme.primaryContainer),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Icon(
+                                imageVector = Icons.Outlined.GraphicEq,
+                                contentDescription = null,
+                                tint = scheme.onPrimaryContainer,
+                                modifier = Modifier.size(18.dp)
+                            )
+                        }
+                        Eyebrow("LIVE PULSE · 24H VIBES")
+                    }
+                    Surface(
+                        shape = RoundedCornerShape(999.dp),
+                        color = vibeColors.seedLime.copy(alpha = 0.16f),
+                        border = BorderStroke(1.dp, vibeColors.seedLime.copy(alpha = 0.45f))
+                    ) {
+                        Text(
+                            text = "TAP TO TRY",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = vibeColors.seedLime,
+                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)
+                        )
+                    }
+                }
+
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    vibes.forEachIndexed { idx, label ->
+                        val selected = idx == activeVibe
+                        Surface(
+                            shape = RoundedCornerShape(999.dp),
+                            color = if (selected) scheme.primary else scheme.surfaceContainerLow,
+                            border = BorderStroke(1.dp, if (selected) scheme.primary else scheme.outline),
+                            modifier = Modifier
+                                .clip(RoundedCornerShape(999.dp))
+                                .clickable { activeVibe = idx }
+                        ) {
+                            Text(
+                                text = label,
+                                style = MaterialTheme.typography.labelMedium,
+                                color = if (selected) scheme.onPrimary else scheme.onSurfaceVariant,
+                                modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp)
+                            )
+                        }
+                    }
+                }
+
                 Text(
-                    text = "Only verified students enter a campus space. Your email stays private inside your account.",
-                    style = MaterialTheme.typography.labelMedium,
-                    color = scheme.onSurfaceVariant,
-                    textAlign = TextAlign.Center,
-                    modifier = Modifier.padding(horizontal = 8.dp)
+                    text = if (activeVibe == 0) {
+                        "\"Library 3rd floor Systems sprint — bring your questions, snacks at the window table.\""
+                    } else {
+                        "\"Golden hour walk starting at the East gate fountain — bring any camera or just vibes.\""
+                    },
+                    style = MaterialTheme.typography.bodyLarge,
+                    color = scheme.onSurface
+                )
+
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween
+                ) {
+                    Surface(
+                        shape = RoundedCornerShape(999.dp),
+                        color = if (liked) scheme.primary else scheme.surfaceContainerLow,
+                        border = BorderStroke(1.dp, if (liked) scheme.primary else scheme.outline),
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(999.dp))
+                            .clickable { liked = !liked }
+                    ) {
+                        Row(
+                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(6.dp)
+                        ) {
+                            Icon(
+                                imageVector = if (liked) Icons.Rounded.Favorite else Icons.Outlined.FavoriteBorder,
+                                contentDescription = "Like preview",
+                                tint = if (liked) scheme.onPrimary else scheme.onSurfaceVariant,
+                                modifier = Modifier.size(16.dp)
+                            )
+                            Text(
+                                text = if (liked) "25" else "24",
+                                style = MaterialTheme.typography.labelLarge,
+                                color = if (liked) scheme.onPrimary else scheme.onSurfaceVariant
+                            )
+                        }
+                    }
+                    Text(
+                        text = "9 verified campuses synced live",
+                        style = MaterialTheme.typography.labelMedium,
+                        color = scheme.primary
+                    )
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun AuthMediaSlide() {
+    val scheme = MaterialTheme.colorScheme
+    var selectedMode by remember { mutableIntStateOf(0) }
+
+    Column(
+        modifier = Modifier
+            .fillMaxSize()
+            .padding(vertical = 12.dp),
+        horizontalAlignment = Alignment.CenterHorizontally,
+        verticalArrangement = Arrangement.SpaceEvenly
+    ) {
+        Column(
+            horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.spacedBy(10.dp)
+        ) {
+            Eyebrow("TELEGRAM MEDIA + HUBS")
+            Text(
+                text = "Share photos, clips\n& campus Hubs.",
+                style = MaterialTheme.typography.displaySmall,
+                color = scheme.onSurface,
+                textAlign = TextAlign.Center
+            )
+            Text(
+                text = "Zero-cost media sharing via Telegram Bot channel + custom campus Hubs.",
+                style = MaterialTheme.typography.bodyMedium,
+                color = scheme.onSurfaceVariant,
+                textAlign = TextAlign.Center
+            )
+        }
+
+        GlassCard(
+            modifier = Modifier.fillMaxWidth(),
+            shape = RoundedCornerShape(26.dp),
+            contentPadding = PaddingValues(18.dp)
+        ) {
+            Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween
+                ) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        Box(
+                            modifier = Modifier
+                                .size(34.dp)
+                                .clip(CircleShape)
+                                .background(scheme.primaryContainer),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Icon(
+                                imageVector = Icons.Outlined.Group,
+                                contentDescription = null,
+                                tint = scheme.onPrimaryContainer,
+                                modifier = Modifier.size(18.dp)
+                            )
+                        }
+                        Eyebrow("UNLIMITED CAMPUS MEDIA")
+                    }
+                    Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                        listOf("Photo <=10 MB", "Video <=20 MB").forEachIndexed { idx, label ->
+                            val selected = selectedMode == idx
+                            Surface(
+                                shape = RoundedCornerShape(999.dp),
+                                color = if (selected) scheme.primary else scheme.surfaceContainerLow,
+                                modifier = Modifier
+                                    .clip(RoundedCornerShape(999.dp))
+                                    .clickable { selectedMode = idx }
+                            ) {
+                                Text(
+                                    text = label,
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = if (selected) scheme.onPrimary else scheme.onSurfaceVariant,
+                                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp)
+                                )
+                            }
+                        }
+                    }
+                }
+
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(126.dp)
+                        .clip(RoundedCornerShape(18.dp))
+                        .background(scheme.surfaceContainerHigh)
+                ) {
+                    Image(
+                        painter = painterResource(
+                            id = if (selectedMode == 0) R.drawable.img_campus_study else R.drawable.img_campus_showcase
+                        ),
+                        contentDescription = "Campus media preview",
+                        contentScale = ContentScale.Crop,
+                        modifier = Modifier.fillMaxSize()
+                    )
+                    if (selectedMode == 1) {
+                        Box(
+                            modifier = Modifier
+                                .align(Alignment.Center)
+                                .size(48.dp)
+                                .clip(CircleShape)
+                                .background(Color.Black.copy(alpha = 0.55f)),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Icon(
+                                imageVector = Icons.Outlined.PlayCircle,
+                                contentDescription = "Video clip preview",
+                                tint = Color.White,
+                                modifier = Modifier.size(30.dp)
+                            )
+                        }
+                    }
+                }
+
+                Text(
+                    text = if (selectedMode == 0) {
+                        "Pick photos safely with Android Photo Picker — zero broad storage permissions."
+                    } else {
+                        "Short campus reels stream on demand directly from your Telegram channel."
+                    },
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = scheme.onSurfaceVariant
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun AuthConsentSlide() {
+    val scheme = MaterialTheme.colorScheme
+    val vibeColors = LocalVibeColors.current
+    var stageIdx by remember { mutableIntStateOf(0) }
+    val stages = remember {
+        listOf(
+            Triple("Stage 1 · Masked", "Quiet Comet · Computer Science", "Start every hello behind a playful alias. No name or email leaks."),
+            Triple("Stage 2 · Partial", "Maya · Computer Science", "After >=5 balanced replies and mutual opt-in, first names appear."),
+            Triple("Stage 3 · Unveiled", "Maya Rivera (@maya.r)", "Both students opt in -> full campus card & meetup ping unlock.")
+        )
+    }
+    val currentStage = stages[stageIdx]
+
+    Column(
+        modifier = Modifier
+            .fillMaxSize()
+            .padding(vertical = 12.dp),
+        horizontalAlignment = Alignment.CenterHorizontally,
+        verticalArrangement = Arrangement.SpaceEvenly
+    ) {
+        Column(
+            horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.spacedBy(10.dp)
+        ) {
+            Eyebrow("CONSENT-FIRST REVEAL")
+            Text(
+                text = "Masked first.\nUnveiled together.",
+                style = MaterialTheme.typography.displaySmall,
+                color = scheme.onSurface,
+                textAlign = TextAlign.Center
+            )
+            Text(
+                text = "Tap any stage below to preview how your privacy stays protected.",
+                style = MaterialTheme.typography.bodyMedium,
+                color = scheme.onSurfaceVariant,
+                textAlign = TextAlign.Center
+            )
+        }
+
+        GlassCard(
+            modifier = Modifier.fillMaxWidth(),
+            shape = RoundedCornerShape(26.dp),
+            contentPadding = PaddingValues(18.dp)
+        ) {
+            Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween
+                ) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        Box(
+                            modifier = Modifier
+                                .size(34.dp)
+                                .clip(CircleShape)
+                                .background(scheme.primaryContainer),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Icon(
+                                imageVector = Icons.Outlined.Lock,
+                                contentDescription = null,
+                                tint = scheme.onPrimaryContainer,
+                                modifier = Modifier.size(18.dp)
+                            )
+                        }
+                        Eyebrow("PROGRESSIVE REVEAL")
+                    }
+                }
+
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    listOf("Stage 1", "Stage 2", "Stage 3").forEachIndexed { idx, label ->
+                        val selected = idx == stageIdx
+                        Surface(
+                            shape = RoundedCornerShape(999.dp),
+                            color = if (selected) vibeColors.seedLime else scheme.surfaceContainerLow,
+                            border = BorderStroke(1.dp, if (selected) vibeColors.seedLime else scheme.outline),
+                            modifier = Modifier
+                                .weight(1f)
+                                .height(40.dp)
+                                .clip(RoundedCornerShape(999.dp))
+                                .clickable { stageIdx = idx }
+                        ) {
+                            Box(contentAlignment = Alignment.Center) {
+                                Text(
+                                    text = label,
+                                    style = MaterialTheme.typography.labelLarge,
+                                    color = if (selected) scheme.onTertiary else scheme.onSurfaceVariant
+                                )
+                            }
+                        }
+                    }
+                }
+
+                Text(
+                    text = currentStage.first,
+                    style = MaterialTheme.typography.labelLarge,
+                    color = scheme.primary
+                )
+                Text(
+                    text = currentStage.second,
+                    style = MaterialTheme.typography.titleLarge,
+                    color = scheme.onSurface
+                )
+                Text(
+                    text = currentStage.third,
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = scheme.onSurfaceVariant
                 )
             }
         }

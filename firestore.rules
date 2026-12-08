@@ -115,6 +115,10 @@ service cloud.firestore {
              (!('alias' in data) || (data.alias is string && data.alias.size() <= 80)) &&
              (!('media' in data) || (data.media is string && data.media.size() <= 200)) &&
              (!('customMediaUri' in data) || (data.customMediaUri is string && data.customMediaUri.size() <= 1000)) &&
+             (!('telegramFileId' in data) || (data.telegramFileId is string && data.telegramFileId.size() <= 256)) &&
+             (!('telegramThumbFileId' in data) || (data.telegramThumbFileId is string && data.telegramThumbFileId.size() <= 256)) &&
+             (!('telegramMessageId' in data) || (data.telegramMessageId is int && data.telegramMessageId >= 0)) &&
+             (!('mediaType' in data) || (data.mediaType is string && data.mediaType in ['image', 'video'])) &&
              (!('reaction' in data) || (data.reaction is string && data.reaction.size() <= 120)) &&
              data.createdAt is timestamp && data.createdAt <= request.time &&
              data.updatedAt is timestamp && data.updatedAt <= request.time;
@@ -241,7 +245,7 @@ service cloud.firestore {
       match /profiles/{profileId} {
         // Public discoverable student cards (strictly no PII / email stored here).
         allow get: if isSignedIn() && isValidId(campusId) && isValidId(profileId);
-        allow list: if isSignedIn() && isValidId(campusId) && resource.data.campusId == campusId;
+        allow list: if isSignedIn() && isValidId(campusId);
 
         allow create: if isSignedIn() &&
                          isValidId(campusId) &&
@@ -269,14 +273,14 @@ service cloud.firestore {
 
       match /posts/{postId} {
         allow get: if isSignedIn() && isValidId(campusId) && isValidId(postId);
-        allow list: if isSignedIn() && isValidId(campusId) && resource.data.campusId == campusId;
+        allow list: if isSignedIn() && isValidId(campusId);
 
         allow create: if isSignedIn() &&
                          isValidId(campusId) &&
                          isValidId(postId) &&
                          incoming().userId == request.auth.uid &&
                          incoming().keys().hasAll(['userId', 'campusId', 'authorId', 'author', 'initials', 'handle', 'avatarTone', 'time', 'body', 'tag', 'upvotes', 'upvotedBy', 'comments', 'hubIds', 'anonymous', 'createdAtMillis', 'createdAt', 'updatedAt']) &&
-                         incoming().keys().hasOnly(['userId', 'campusId', 'authorId', 'author', 'initials', 'handle', 'avatarTone', 'time', 'body', 'tag', 'upvotes', 'upvotedBy', 'comments', 'hubIds', 'anonymous', 'alias', 'media', 'customMediaUri', 'reaction', 'createdAtMillis', 'createdAt', 'updatedAt']) &&
+                         incoming().keys().hasOnly(['userId', 'campusId', 'authorId', 'author', 'initials', 'handle', 'avatarTone', 'time', 'body', 'tag', 'upvotes', 'upvotedBy', 'comments', 'hubIds', 'anonymous', 'alias', 'media', 'customMediaUri', 'telegramFileId', 'telegramThumbFileId', 'telegramMessageId', 'mediaType', 'reaction', 'createdAtMillis', 'createdAt', 'updatedAt']) &&
                          isValidPost(incoming(), campusId);
 
         allow update: if isSignedIn() &&
@@ -298,7 +302,7 @@ service cloud.firestore {
 
       match /vibes/{vibeId} {
         allow get: if isSignedIn() && isValidId(campusId) && isValidId(vibeId);
-        allow list: if isSignedIn() && isValidId(campusId) && resource.data.campusId == campusId;
+        allow list: if isSignedIn() && isValidId(campusId);
 
         allow create: if isSignedIn() &&
                          isValidId(campusId) &&
@@ -323,7 +327,7 @@ service cloud.firestore {
 
       match /hubs/{hubId} {
         allow get: if isSignedIn() && isValidId(campusId) && isValidId(hubId);
-        allow list: if isSignedIn() && isValidId(campusId) && resource.data.campusId == campusId;
+        allow list: if isSignedIn() && isValidId(campusId);
 
         allow create: if isSignedIn() &&
                          isValidId(campusId) &&
@@ -351,7 +355,7 @@ service cloud.firestore {
 
       match /reports/{reportId} {
         allow get: if isSignedIn() && isValidId(campusId) && isValidId(reportId);
-        allow list: if isSignedIn() && isValidId(campusId) && resource.data.campusId == campusId;
+        allow list: if isSignedIn() && isValidId(campusId);
 
         allow create: if isSignedIn() &&
                          isValidId(campusId) &&

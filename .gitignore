@@ -1,4 +1,5 @@
 *-debug.log
+.env
 .gradle/
 build/
 app/build/

@@ -1,6 +1,8 @@
 package com.example.ui.screens
 
 import android.net.Uri
+import android.widget.MediaController
+import android.widget.VideoView
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
@@ -30,26 +32,35 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.outlined.AutoAwesome
 import androidx.compose.material.icons.outlined.Book
 import androidx.compose.material.icons.outlined.ChatBubbleOutline
+import androidx.compose.material.icons.outlined.Close
 import androidx.compose.material.icons.outlined.DeleteOutline
+import androidx.compose.material.icons.outlined.Explore
 import androidx.compose.material.icons.outlined.FavoriteBorder
 import androidx.compose.material.icons.outlined.MarkChatUnread
 import androidx.compose.material.icons.outlined.MoreHoriz
+import androidx.compose.material.icons.outlined.PlayCircle
 import androidx.compose.material.icons.outlined.VisibilityOff
 import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.Favorite
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.FloatingActionButton
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.painterResource
@@ -57,6 +68,9 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.viewinterop.AndroidView
+import androidx.compose.ui.window.Dialog
+import androidx.compose.ui.window.DialogProperties
 import coil.compose.AsyncImage
 import com.example.R
 import com.example.data.CampusVibe
@@ -83,7 +97,6 @@ import java.util.Locale
 fun PulseScreen(
     state: VibeUiState,
     viewModel: VibeViewModel,
-    onOpenAbout: () -> Unit,
     onOpenMe: () -> Unit,
     onOpenPost: (String) -> Unit,
     onOpenProfile: (String) -> Unit,
@@ -94,7 +107,11 @@ fun PulseScreen(
         when (state.feedFilter) {
             "For you" -> state.visiblePosts
             "Confessions" -> state.visiblePosts.filter { it.tag.contains("confess", ignoreCase = true) || it.anonymous }
-            "Meetups" -> state.visiblePosts.filter { it.media != null || it.tag.contains("study", ignoreCase = true) || it.tag.contains("design", ignoreCase = true) }
+            "Meetups" -> state.visiblePosts.filter {
+                it.media != null || it.hasAttachableMedia ||
+                    it.tag.contains("study", ignoreCase = true) ||
+                    it.tag.contains("design", ignoreCase = true)
+            }
             else -> state.visiblePosts.filter { it.tag.equals(state.feedFilter, ignoreCase = true) }
         }
     }
@@ -104,14 +121,13 @@ fun PulseScreen(
             modifier = Modifier
                 .widthIn(max = 520.dp)
                 .fillMaxSize(),
-            contentPadding = PaddingValues(bottom = 132.dp),
+            contentPadding = PaddingValues(bottom = 136.dp),
             verticalArrangement = Arrangement.spacedBy(14.dp)
         ) {
             item(key = "header") {
                 ScreenHeader(
                     title = stringResource(R.string.pulse_title),
                     subtitle = stringResource(R.string.pulse_subtitle),
-                    onAbout = onOpenAbout,
                     action = {
                         Surface(
                             shape = RoundedCornerShape(999.dp),
@@ -142,19 +158,7 @@ fun PulseScreen(
                 )
             }
 
-            item(key = "intro_and_filters") {
-                Column(
-                    modifier = Modifier.padding(horizontal = 18.dp),
-                    verticalArrangement = Arrangement.spacedBy(10.dp)
-                ) {
-                    Eyebrow("THE CAMPUS CONVERSATION")
-                    Text(
-                        text = "Good things start with a little context.",
-                        style = MaterialTheme.typography.bodyLarge,
-                        color = scheme.onSurfaceVariant
-                    )
-                }
-                Spacer(Modifier.height(10.dp))
+            item(key = "filters") {
                 LazyRow(
                     contentPadding = PaddingValues(horizontal = 16.dp),
                     horizontalArrangement = Arrangement.spacedBy(8.dp)
@@ -223,10 +227,10 @@ fun PulseScreen(
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.SpaceBetween
                     ) {
-                        Column {
+                        Column(modifier = Modifier.weight(1f)) {
                             Eyebrow("ACTIVE VIBES · 24H EPHEMERAL")
                             Text(
-                                text = "Location stays off until an approved campus boundary is configured.",
+                                text = "Short-lived plans around campus",
                                 style = MaterialTheme.typography.labelMedium,
                                 color = scheme.onSurfaceVariant
                             )
@@ -265,7 +269,7 @@ fun PulseScreen(
             item(key = "happening_near_you") {
                 SectionHeading(
                     title = "Happening near you",
-                    detail = "${state.profile.campus} · from your interests",
+                    detail = "${state.profile.campus} · live feed",
                     trailing = {
                         Row(
                             verticalAlignment = Alignment.CenterVertically,
@@ -319,6 +323,8 @@ fun PulseScreen(
                     PostCard(
                         post = post,
                         voted = state.isPostVoted(post),
+                        mediaUrls = state.mediaUrls,
+                        onEnsureMediaUrl = { viewModel.ensureTelegramMediaUrl(it) },
                         onVote = { viewModel.toggleVote(post.id) },
                         onOpen = { onOpenPost(post.id) },
                         onProfile = {
@@ -344,6 +350,26 @@ fun PulseScreen(
                         }
                     )
                 }
+
+                if (state.canLoadMorePosts) {
+                    item(key = "load_more_posts") {
+                        Box(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 16.dp, vertical = 4.dp),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            VibeButton(
+                                label = "Load older posts",
+                                variant = VibeButtonVariant.Outline,
+                                onClick = { viewModel.loadMorePosts() },
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .testTag("load_more_posts_button")
+                            )
+                        }
+                    }
+                }
             }
         }
 
@@ -355,7 +381,7 @@ fun PulseScreen(
             modifier = Modifier
                 .align(Alignment.BottomEnd)
                 .navigationBarsPadding()
-                .padding(end = 20.dp, bottom = 104.dp)
+                .padding(end = 20.dp, bottom = 108.dp)
                 .testTag("pulse_compose_fab")
         ) {
             Icon(imageVector = Icons.Rounded.Add, contentDescription = "New post")
@@ -422,9 +448,216 @@ private fun VibeTrayCard(
 }
 
 @Composable
+fun CampusPostMedia(
+    post: VibePost,
+    mediaUrls: Map<String, String>,
+    onEnsureMediaUrl: (String?) -> Unit,
+    heightDp: Int = 184,
+) {
+    val scheme = MaterialTheme.colorScheme
+    var videoDialogUrl by remember { mutableStateOf<String?>(null) }
+
+    LaunchedEffect(post.telegramFileId, post.telegramThumbFileId) {
+        if (!post.telegramFileId.isNullOrBlank()) {
+            onEnsureMediaUrl(post.telegramFileId)
+        }
+        if (!post.telegramThumbFileId.isNullOrBlank()) {
+            onEnsureMediaUrl(post.telegramThumbFileId)
+        }
+    }
+
+    val resolvedMainUrl = post.telegramFileId?.let { mediaUrls[it] } ?: post.customMediaUri
+    val resolvedThumbUrl = post.telegramThumbFileId?.let { mediaUrls[it] }
+    val isVideo = post.mediaType == "video"
+
+    if (post.hasAttachableMedia) {
+        Box(
+            modifier = Modifier
+                .fillMaxWidth()
+                .height(heightDp.dp)
+                .clip(RoundedCornerShape(16.dp))
+                .background(scheme.surfaceContainerHigh)
+                .let {
+                    if (isVideo && resolvedMainUrl != null) {
+                        it.clickable { videoDialogUrl = resolvedMainUrl }
+                    } else {
+                        it
+                    }
+                }
+        ) {
+            if (isVideo) {
+                if (resolvedThumbUrl != null) {
+                    AsyncImage(
+                        model = resolvedThumbUrl,
+                        contentDescription = "Campus video thumbnail",
+                        contentScale = ContentScale.Crop,
+                        modifier = Modifier.fillMaxSize()
+                    )
+                }
+                Box(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .background(
+                            Brush.verticalGradient(
+                                listOf(Color.Transparent, Color.Black.copy(alpha = 0.45f))
+                            )
+                        )
+                )
+                Box(
+                    modifier = Modifier
+                        .align(Alignment.Center)
+                        .size(54.dp)
+                        .clip(CircleShape)
+                        .background(Color.Black.copy(alpha = 0.62f)),
+                    contentAlignment = Alignment.Center
+                ) {
+                    if (resolvedMainUrl == null) {
+                        CircularProgressIndicator(
+                            modifier = Modifier.size(24.dp),
+                            strokeWidth = 2.dp,
+                            color = Color.White
+                        )
+                    } else {
+                        Icon(
+                            imageVector = Icons.Outlined.PlayCircle,
+                            contentDescription = "Play campus video",
+                            tint = Color.White,
+                            modifier = Modifier.size(34.dp)
+                        )
+                    }
+                }
+                Surface(
+                    shape = RoundedCornerShape(999.dp),
+                    color = Color.Black.copy(alpha = 0.58f),
+                    modifier = Modifier
+                        .align(Alignment.BottomStart)
+                        .padding(12.dp)
+                ) {
+                    Text(
+                        text = if (resolvedMainUrl != null) "Tap to play video" else "Loading video…",
+                        style = MaterialTheme.typography.labelMedium,
+                        color = Color.White,
+                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp)
+                    )
+                }
+            } else {
+                if (resolvedMainUrl != null) {
+                    AsyncImage(
+                        model = Uri.parse(resolvedMainUrl),
+                        contentDescription = "Attached campus photo",
+                        contentScale = ContentScale.Crop,
+                        modifier = Modifier.fillMaxSize()
+                    )
+                } else {
+                    Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                        CircularProgressIndicator(
+                            modifier = Modifier.size(24.dp),
+                            strokeWidth = 2.dp,
+                            color = scheme.primary
+                        )
+                    }
+                }
+            }
+        }
+    } else if (post.media != null) {
+        val drawableRes = if (post.media == "study") R.drawable.img_campus_study else R.drawable.img_campus_showcase
+        val caption = if (post.media == "study") "Study circle" else "Campus showcase"
+        val captionIcon = if (post.media == "study") Icons.Outlined.Book else Icons.Outlined.Explore
+        Box(
+            modifier = Modifier
+                .fillMaxWidth()
+                .height(heightDp.dp)
+                .clip(RoundedCornerShape(16.dp))
+                .background(scheme.surfaceContainerHigh)
+        ) {
+            Image(
+                painter = painterResource(id = drawableRes),
+                contentDescription = caption,
+                contentScale = ContentScale.Crop,
+                modifier = Modifier.fillMaxSize()
+            )
+            Box(
+                modifier = Modifier
+                    .align(Alignment.BottomCenter)
+                    .fillMaxWidth()
+                    .height(64.dp)
+                    .background(
+                        Brush.verticalGradient(
+                            colors = listOf(Color.Transparent, Color.Black.copy(alpha = 0.58f))
+                        )
+                    )
+            )
+            Row(
+                modifier = Modifier
+                    .align(Alignment.BottomStart)
+                    .padding(14.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                Icon(
+                    imageVector = captionIcon,
+                    contentDescription = null,
+                    tint = Color.White,
+                    modifier = Modifier.size(18.dp)
+                )
+                Text(
+                    text = caption,
+                    style = MaterialTheme.typography.labelLarge,
+                    color = Color.White
+                )
+            }
+        }
+    }
+
+    if (videoDialogUrl != null) {
+        Dialog(
+            onDismissRequest = { videoDialogUrl = null },
+            properties = DialogProperties(usePlatformDefaultWidth = false)
+        ) {
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .background(Color.Black.copy(alpha = 0.94f))
+                    .padding(16.dp)
+            ) {
+                AndroidView(
+                    factory = { ctx ->
+                        VideoView(ctx).apply {
+                            val controller = MediaController(ctx)
+                            controller.setAnchorView(this)
+                            setMediaController(controller)
+                            setVideoURI(Uri.parse(videoDialogUrl))
+                            setOnPreparedListener { mp ->
+                                mp.isLooping = true
+                                start()
+                            }
+                        }
+                    },
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(320.dp)
+                        .align(Alignment.Center)
+                        .clip(RoundedCornerShape(18.dp))
+                )
+                VibeIconButton(
+                    icon = Icons.Outlined.Close,
+                    contentDescription = "Close video player",
+                    onClick = { videoDialogUrl = null },
+                    modifier = Modifier
+                        .align(Alignment.TopEnd)
+                        .padding(top = 24.dp, end = 8.dp)
+                )
+            }
+        }
+    }
+}
+
+@Composable
 fun PostCard(
     post: VibePost,
     voted: Boolean,
+    mediaUrls: Map<String, String> = emptyMap(),
+    onEnsureMediaUrl: (String?) -> Unit = {},
     onVote: () -> Unit,
     onOpen: () -> Unit,
     onProfile: () -> Unit,
@@ -433,11 +666,13 @@ fun PostCard(
     modifier: Modifier = Modifier,
 ) {
     val scheme = MaterialTheme.colorScheme
-    val vibeColors = LocalVibeColors.current
     val totalComments = remember(post.comments) {
         post.comments.sumOf { 1 + it.replies.size }
     }
     val displayVotes = post.upvotes
+    val timeLabel = remember(post.id, post.createdAtMillis, post.time) {
+        post.displayTimeLabel()
+    }
 
     GlassCard(
         modifier = modifier
@@ -488,7 +723,7 @@ fun PostCard(
                             }
                         }
                         Text(
-                            text = "${post.time} · ${post.tag}",
+                            text = "$timeLabel · ${post.tag}",
                             style = MaterialTheme.typography.labelMedium,
                             color = scheme.onSurfaceVariant,
                             maxLines = 1
@@ -515,64 +750,12 @@ fun PostCard(
                     color = scheme.onSurface
                 )
 
-                if (post.customMediaUri != null) {
-                    Box(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .height(176.dp)
-                            .clip(RoundedCornerShape(16.dp))
-                            .background(scheme.surfaceContainerHigh)
-                    ) {
-                        AsyncImage(
-                            model = Uri.parse(post.customMediaUri),
-                            contentDescription = "Attached campus photo",
-                            contentScale = ContentScale.Crop,
-                            modifier = Modifier.fillMaxSize()
-                        )
-                    }
-                } else if (post.media != null) {
-                    val drawableRes = if (post.media == "study") R.drawable.img_campus_study else R.drawable.img_campus_showcase
-                    val caption = if (post.media == "study") "A little study circle" else "Tiny things, big ideas"
-                    val captionIcon = if (post.media == "study") Icons.Outlined.Book else Icons.Outlined.AutoAwesome
-                    Box(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .height(168.dp)
-                            .clip(RoundedCornerShape(16.dp))
-                            .background(scheme.surfaceContainerHigh)
-                    ) {
-                        Image(
-                            painter = painterResource(id = drawableRes),
-                            contentDescription = caption,
-                            contentScale = ContentScale.Crop,
-                            modifier = Modifier.fillMaxSize()
-                        )
-                        Box(
-                            modifier = Modifier
-                                .fillMaxSize()
-                                .background(vibeColors.scrim.copy(alpha = 0.65f))
-                        )
-                        Row(
-                            modifier = Modifier
-                                .align(Alignment.BottomStart)
-                                .padding(16.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(8.dp)
-                        ) {
-                            Icon(
-                                imageVector = captionIcon,
-                                contentDescription = null,
-                                tint = scheme.onSurface,
-                                modifier = Modifier.size(18.dp)
-                            )
-                            Text(
-                                text = caption,
-                                style = MaterialTheme.typography.labelLarge,
-                                color = scheme.onSurface
-                            )
-                        }
-                    }
-                }
+                CampusPostMedia(
+                    post = post,
+                    mediaUrls = mediaUrls,
+                    onEnsureMediaUrl = onEnsureMediaUrl,
+                    heightDp = 176
+                )
             }
 
             Box(

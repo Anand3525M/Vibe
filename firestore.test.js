@@ -219,9 +219,8 @@ test("Shared campus profiles reject PII email field and enforce owner updates", 
     })
   );
 
-  // Bob can list campus profiles using campusId filter, cannot update Alice's profile
-  await assertSucceeds(bobDb.collection("campuses").doc(CAMPUS_ID).collection("profiles").where("campusId", "==", CAMPUS_ID).get());
-  await assertFails(bobDb.collection("campuses").doc(CAMPUS_ID).collection("profiles").get()); // unfiltered list denied
+  // Bob can list campus profiles in the partition, cannot update Alice's profile
+  await assertSucceeds(bobDb.collection("campuses").doc(CAMPUS_ID).collection("profiles").get());
   await assertFails(
     bobDb.collection("campuses").doc(CAMPUS_ID).collection("profiles").doc(ALICE_UID).update({
       name: "Hacked",
@@ -236,6 +235,23 @@ test("Shared campus posts & custom hubs allow multi-user collaboration while pro
 
   await assertSucceeds(
     aliceDb.collection("campuses").doc(CAMPUS_ID).collection("posts").doc("post-1").set(validPost(ALICE_UID))
+  );
+
+  // Post with Telegram media metadata succeeds; invalid mediaType rejected
+  await assertSucceeds(
+    aliceDb.collection("campuses").doc(CAMPUS_ID).collection("posts").doc("post-tg").set({
+      ...validPost(ALICE_UID),
+      telegramFileId: "AgACAgUAAxkBAAIBQ2abc123",
+      telegramMessageId: 42,
+      mediaType: "image",
+    })
+  );
+  await assertFails(
+    aliceDb.collection("campuses").doc(CAMPUS_ID).collection("posts").doc("post-bad-tg").set({
+      ...validPost(ALICE_UID),
+      telegramFileId: "AgACAgUAAxkBAAIBQ2abc123",
+      mediaType: "executable",
+    })
   );
 
   // Bob can comment & upvote on Alice's post

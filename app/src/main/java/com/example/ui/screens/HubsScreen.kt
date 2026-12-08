@@ -83,7 +83,6 @@ fun hubIconFor(key: String): ImageVector = when (key) {
 fun HubsScreen(
     state: VibeUiState,
     viewModel: VibeViewModel,
-    onOpenAbout: () -> Unit,
     onOpenHub: (String) -> Unit,
 ) {
     val scheme = MaterialTheme.colorScheme
@@ -112,7 +111,6 @@ fun HubsScreen(
                     title = stringResource(R.string.hubs_title),
                     eyebrow = stringResource(R.string.hubs_eyebrow),
                     subtitle = stringResource(R.string.hubs_subtitle),
-                    onAbout = onOpenAbout,
                     action = {
                         VibeChip(
                             label = "New Hub",
@@ -216,6 +214,26 @@ fun HubsScreen(
                         onToggle = { viewModel.toggleHub(hub) }
                     )
                 }
+
+                if (state.canLoadMoreHubs) {
+                    item(key = "load_more_hubs") {
+                        Box(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 16.dp, vertical = 6.dp),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            VibeButton(
+                                label = "Load more hubs",
+                                variant = VibeButtonVariant.Outline,
+                                onClick = { viewModel.loadMoreHubs() },
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .testTag("load_more_hubs_button")
+                            )
+                        }
+                    }
+                }
             }
         }
     }
@@ -250,7 +268,11 @@ fun HubCoverBox(
             Box(
                 modifier = Modifier
                     .fillMaxSize()
-                    .background(vibeColors.scrim.copy(alpha = 0.78f))
+                    .background(
+                        Brush.verticalGradient(
+                            colors = listOf(Color.Black.copy(alpha = 0.25f), vibeColors.scrim.copy(alpha = 0.72f))
+                        )
+                    )
             )
         } else {
             Canvas(modifier = Modifier.fillMaxSize()) {

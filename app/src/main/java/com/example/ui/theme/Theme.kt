@@ -52,8 +52,7 @@ enum class VibeDestination(val meshTints: List<Color>) {
     Hubs(listOf(Color(0xFF8F81D0), Color(0xFFD0E477), Color(0xFFAAA0E0), Color(0xFFBACA70))),
     Discover(listOf(Color(0xFF9D87EC), Color(0xFFC2D77B), Color(0xFF8271CA), Color(0xFFCEE96E))),
     Inbox(listOf(Color(0xFFA08CEA), Color(0xFFCEDF79), Color(0xFF8271CA), Color(0xFFB9D17C))),
-    Me(listOf(Color(0xFF9889D6), Color(0xFFD0E883), Color(0xFF796EB2), Color(0xFFC4D578))),
-    About(listOf(Color(0xFF9D87EC), Color(0xFFCEE96E), Color(0xFF8C7CD2), Color(0xFFC2D77B)))
+    Me(listOf(Color(0xFF9889D6), Color(0xFFD0E883), Color(0xFF796EB2), Color(0xFFC4D578)))
 }
 
 @Immutable

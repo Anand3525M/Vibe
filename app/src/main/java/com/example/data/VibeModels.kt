@@ -197,11 +197,30 @@ data class VibePost(
     val alias: String? = null,
     val media: String? = null,
     val customMediaUri: String? = null,
+    val telegramFileId: String? = null,
+    val telegramThumbFileId: String? = null,
+    val telegramMessageId: Long? = null,
+    val mediaType: String? = null, // "image" | "video"
     val reaction: String? = null,
     val createdAtMillis: Long = System.currentTimeMillis(),
     @ServerTimestamp val createdAt: Timestamp? = null,
     @ServerTimestamp val updatedAt: Timestamp? = null,
 ) {
+    @get:Exclude
+    val hasAttachableMedia: Boolean
+        get() = !telegramFileId.isNullOrBlank() || !customMediaUri.isNullOrBlank()
+
+    fun displayTimeLabel(nowMillis: Long = System.currentTimeMillis()): String {
+        if (createdAtMillis <= 0L) return time.ifBlank { "recently" }
+        val diff = (nowMillis - createdAtMillis).coerceAtLeast(0L)
+        return when {
+            diff < 60_000L -> "just now"
+            diff < 3_600_000L -> "${diff / 60_000L}m ago"
+            diff < 86_400_000L -> "${diff / 3_600_000L}h ago"
+            else -> "${diff / 86_400_000L}d ago"
+        }
+    }
+
     fun toCreateMap(ownerUid: String, targetCampusId: String): Map<String, Any> = mapOf(
         "userId" to ownerUid,
         "campusId" to targetCampusId.take(128).ifBlank { "northstar" },
@@ -221,6 +240,10 @@ data class VibePost(
         "alias" to alias?.take(80)?.takeIf { it.isNotBlank() },
         "media" to media?.take(200)?.takeIf { it.isNotBlank() },
         "customMediaUri" to customMediaUri?.take(1000)?.takeIf { it.isNotBlank() },
+        "telegramFileId" to telegramFileId?.take(256)?.takeIf { it.isNotBlank() },
+        "telegramThumbFileId" to telegramThumbFileId?.take(256)?.takeIf { it.isNotBlank() },
+        "telegramMessageId" to telegramMessageId?.coerceAtLeast(0L),
+        "mediaType" to mediaType?.takeIf { it == "image" || it == "video" },
         "reaction" to reaction?.take(120)?.takeIf { it.isNotBlank() },
         "createdAtMillis" to createdAtMillis.coerceAtLeast(0L),
         "createdAt" to FieldValue.serverTimestamp(),
@@ -384,6 +407,15 @@ data class Conversation(
         return initiatorName
     }
 
+    fun visibleDisplayName(currentUid: String): String {
+        val fullName = counterpartFullName(currentUid)
+        return when {
+            stage == RevealStage.STAGE_3_UNVEILED -> fullName
+            stage == RevealStage.STAGE_2_PARTIAL && !anonymous -> fullName.split(" ").firstOrNull() ?: alias
+            else -> alias
+        }
+    }
+
     fun balanceRatioFor(uid: String): Float {
         if (messages.isEmpty()) return 0f
         val mineCount = messages.count { it.isFromUser(uid) }
@@ -542,6 +574,34 @@ object SeedData {
     )
 
     val HUB_CATEGORIES = listOf("All", "Tech", "Sports", "Arts", "Gaming", "Academic", "Social", "Community")
+
+    val PSEUDONYM_POOL = listOf(
+        "Quiet Comet",
+        "Matcha Circuit",
+        "Neon Chai",
+        "Solar Fox",
+        "Rooftop Echo",
+        "Paper Rocket",
+        "Velvet Rain",
+        "Midnight Chalk",
+    )
+
+    val MAJOR_SUGGESTIONS = listOf(
+        "Computer Science",
+        "Design",
+        "ECE / Hardware",
+        "Business",
+        "Media & Film",
+        "Architecture",
+    )
+
+    val LOOKING_FOR_SUGGESTIONS = listOf(
+        "Study partners & coffee walks",
+        "Hackathon & build teammates",
+        "Music jams & photo walks",
+        "Late-night exam crew",
+        "New friends on campus",
+    )
 
     val REPORT_REASONS = listOf(
         "Harassment or bullying",

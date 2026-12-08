@@ -18,9 +18,9 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.outlined.Send
-import androidx.compose.material.icons.outlined.AutoAwesome
 import androidx.compose.material.icons.outlined.Block
 import androidx.compose.material.icons.outlined.Flag
+import androidx.compose.material.icons.outlined.GraphicEq
 import androidx.compose.material.icons.outlined.Schedule
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
@@ -53,7 +53,6 @@ import com.example.ui.theme.LocalVibeColors
 fun DiscoverScreen(
     state: VibeUiState,
     viewModel: VibeViewModel,
-    onOpenAbout: () -> Unit,
     onOpenConversation: (String) -> Unit,
 ) {
     val scheme = MaterialTheme.colorScheme
@@ -91,7 +90,6 @@ fun DiscoverScreen(
                     title = stringResource(R.string.discover_title),
                     eyebrow = "STAGE 1 · MASKED PROFILES",
                     subtitle = stringResource(R.string.discover_subtitle),
-                    onAbout = onOpenAbout
                 )
             }
 
@@ -260,7 +258,7 @@ private fun DiscoverProfileCard(
                     horizontalArrangement = Arrangement.spacedBy(10.dp)
                 ) {
                     Icon(
-                        imageVector = Icons.Outlined.AutoAwesome,
+                        imageVector = Icons.Outlined.GraphicEq,
                         contentDescription = null,
                         tint = scheme.primary,
                         modifier = Modifier.size(18.dp)
