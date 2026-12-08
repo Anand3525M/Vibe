@@ -1,0 +1,23 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">Vibe</string>
+    <string name="prototype_banner_text">Connected to Cloud Firestore &amp; Gemini. Campus domain checks and moderation queues run in preview mode.</string>
+    <string name="about_title">How Vibe works.</string>
+    <string name="about_intro">Vibe connects campus communities with progressive identity reveals, ephemeral Vibes, Cloud Firestore sync, and Gemini writing &amp; recap tools.</string>
+    <string name="onboarding_eyebrow">A CAMPUS OF SMALL HELLOS</string>
+    <string name="onboarding_title">Find your people, a little at a time.</string>
+    <string name="onboarding_subtitle">Start with your campus and what you care about.</string>
+    <string name="pulse_title">Pulse</string>
+    <string name="pulse_subtitle">Small campus moments, shared.</string>
+    <string name="hubs_eyebrow">INTERESTS, IN COMMON</string>
+    <string name="hubs_title">Find your corner</string>
+    <string name="hubs_subtitle">Shared interests make the first hello easier.</string>
+    <string name="discover_title">Discover</string>
+    <string name="discover_subtitle">Campus profiles, shared with care</string>
+    <string name="inbox_eyebrow">START WITH THE WHY</string>
+    <string name="inbox_title">Your inbox</string>
+    <string name="inbox_subtitle">Every hello has a little context attached.</string>
+    <string name="me_eyebrow">YOUR CORNER OF CAMPUS</string>
+    <string name="me_title">Your profile</string>
+    <string name="me_subtitle">A few details, a few shared interests.</string>
+</resources>

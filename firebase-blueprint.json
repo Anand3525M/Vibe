@@ -1,0 +1,157 @@
+{
+  "entities": {
+    "UserWorkspace": {
+      "title": "UserWorkspace",
+      "description": "Authenticated student workspace, onboarding flags, profile, upvotes, and hub memberships.",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string", "description": "Authenticated Google user UID." },
+        "finishedOnboarding": { "type": "boolean", "description": "Whether onboarding has been completed." },
+        "campusVerified": { "type": "boolean", "description": "Whether campus email format was verified." },
+        "bannerDismissed": { "type": "boolean", "description": "Whether the prototype disclosure banner was dismissed." },
+        "profile": {
+          "type": "object",
+          "description": "Student profile map containing name, pseudonym, initials, handle, year, major, bio, campus, email, avatarTone, interests, activity."
+        },
+        "votedPostIds": { "type": "array", "description": "Upvoted post IDs (up to 500)." },
+        "joinedHubIds": { "type": "array", "description": "Joined hub IDs (up to 50)." },
+        "createdAt": { "type": "string", "format": "date-time", "description": "Server timestamp of workspace creation (FieldValue.serverTimestamp())." },
+        "updatedAt": { "type": "string", "format": "date-time", "description": "Server timestamp of last update (FieldValue.serverTimestamp())." }
+      },
+      "required": ["userId", "finishedOnboarding", "campusVerified", "bannerDismissed", "profile", "votedPostIds", "joinedHubIds", "createdAt", "updatedAt"]
+    },
+    "VibePost": {
+      "title": "VibePost",
+      "description": "Campus Pulse post with optional anonymity, tag, upvotes, media, and embedded comments.",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string", "description": "Owner workspace UID." },
+        "authorId": { "type": "string", "description": "Student ID or masked author identifier." },
+        "author": { "type": "string", "description": "Displayed author name or Anonymous student." },
+        "initials": { "type": "string", "description": "Avatar initials or '?' when masked." },
+        "handle": { "type": "string", "description": "Public handle or masked." },
+        "avatarTone": { "type": "string", "enum": ["violet", "deep", "slate"], "description": "Avatar tone key." },
+        "time": { "type": "string", "description": "Relative display timestamp." },
+        "body": { "type": "string", "description": "Post content text." },
+        "tag": { "type": "string", "description": "Campus feed category tag." },
+        "upvotes": { "type": "integer", "description": "Base upvote count." },
+        "comments": { "type": "array", "description": "Comments and nested replies." },
+        "hubIds": { "type": "array", "description": "Associated hub IDs." },
+        "anonymous": { "type": "boolean", "description": "Whether identity is masked on feed." },
+        "alias": { "type": "string", "description": "Optional masked alias." },
+        "media": { "type": "string", "description": "Optional preset campus artwork key." },
+        "customMediaUri": { "type": "string", "description": "Optional Photo Picker URI." },
+        "reaction": { "type": "string", "description": "Optional reaction label." },
+        "createdAtMillis": { "type": "integer", "description": "Ordering timestamp in milliseconds." },
+        "createdAt": { "type": "string", "format": "date-time", "description": "Server creation timestamp." },
+        "updatedAt": { "type": "string", "format": "date-time", "description": "Server update timestamp." }
+      },
+      "required": ["userId", "authorId", "author", "initials", "handle", "avatarTone", "time", "body", "tag", "upvotes", "comments", "hubIds", "anonymous", "createdAtMillis", "createdAt", "updatedAt"]
+    },
+    "CampusVibe": {
+      "title": "CampusVibe",
+      "description": "Ephemeral 24h campus moment.",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string", "description": "Owner workspace UID." },
+        "authorId": { "type": "string", "description": "Author student ID." },
+        "pseudonym": { "type": "string", "description": "Author masked pseudonym." },
+        "title": { "type": "string", "description": "Short Vibe title." },
+        "description": { "type": "string", "description": "Optional context." },
+        "category": { "type": "string", "description": "Vibe category." },
+        "hours": { "type": "integer", "description": "Lifetime in hours." },
+        "createdAtMillis": { "type": "integer", "description": "Creation epoch ms." },
+        "expiresAtMillis": { "type": "integer", "description": "Expiration epoch ms." },
+        "createdAt": { "type": "string", "format": "date-time", "description": "Server creation timestamp." },
+        "updatedAt": { "type": "string", "format": "date-time", "description": "Server update timestamp." }
+      },
+      "required": ["userId", "authorId", "pseudonym", "title", "description", "category", "hours", "createdAtMillis", "expiresAtMillis", "createdAt", "updatedAt"]
+    },
+    "Conversation": {
+      "title": "Conversation",
+      "description": "Context-first chat thread supporting 3-stage progressive identity reveal.",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string", "description": "Owner workspace UID." },
+        "participantId": { "type": "string", "description": "Other student or masked target ID." },
+        "name": { "type": "string", "description": "Full display name (revealed at Stage 3)." },
+        "alias": { "type": "string", "description": "Masked alias (Stage 1)." },
+        "initials": { "type": "string", "description": "Avatar initials." },
+        "avatarTone": { "type": "string", "enum": ["violet", "deep", "slate"], "description": "Avatar tone key." },
+        "anonymous": { "type": "boolean", "description": "Started anonymously." },
+        "anonymousTargetId": { "type": "string", "description": "Optional masked entity ID." },
+        "accepted": { "type": "boolean", "description": "Whether message request was accepted." },
+        "unread": { "type": "boolean", "description": "Unread indicator." },
+        "context": { "type": "string", "description": "Why the hello happened." },
+        "preview": { "type": "string", "description": "Latest message preview." },
+        "time": { "type": "string", "description": "Latest message time label." },
+        "messages": { "type": "array", "description": "Chat message objects." },
+        "stageLevel": { "type": "integer", "description": "1=masked, 2=partial, 3=unveiled." },
+        "myOptIn": { "type": "boolean", "description": "Current user identity reveal consent." },
+        "otherOptIn": { "type": "boolean", "description": "Counterpart identity reveal consent." },
+        "updatedOrder": { "type": "integer", "description": "Sort timestamp in ms." },
+        "createdAt": { "type": "string", "format": "date-time", "description": "Server creation timestamp." },
+        "updatedAt": { "type": "string", "format": "date-time", "description": "Server update timestamp." }
+      },
+      "required": ["userId", "participantId", "name", "alias", "initials", "avatarTone", "anonymous", "accepted", "unread", "context", "preview", "time", "messages", "stageLevel", "myOptIn", "otherOptIn", "updatedOrder", "createdAt", "updatedAt"]
+    },
+    "SafetyReport": {
+      "title": "SafetyReport",
+      "description": "Moderation report item tracked for 3-report auto-hide.",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string", "description": "Owner workspace UID." },
+        "targetType": { "type": "string", "description": "Entity type reported." },
+        "targetId": { "type": "string", "description": "Reported entity ID." },
+        "targetName": { "type": "string", "description": "Displayed target name." },
+        "preview": { "type": "string", "description": "Content snippet." },
+        "reason": { "type": "string", "description": "Moderation reason." },
+        "reporterId": { "type": "string", "description": "Reporter ID." },
+        "status": { "type": "string", "enum": ["pending", "under_review", "actioned", "dismissed"], "description": "Moderation status." },
+        "createdAtMillis": { "type": "integer", "description": "Creation epoch ms." },
+        "createdAt": { "type": "string", "format": "date-time", "description": "Server creation timestamp." },
+        "updatedAt": { "type": "string", "format": "date-time", "description": "Server update timestamp." }
+      },
+      "required": ["userId", "targetType", "targetId", "targetName", "preview", "reason", "reporterId", "status", "createdAtMillis", "createdAt", "updatedAt"]
+    },
+    "BlockedItem": {
+      "title": "BlockedItem",
+      "description": "Blocked student profile or hidden conversation thread.",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string", "description": "Owner workspace UID." },
+        "kind": { "type": "string", "enum": ["profile", "thread"], "description": "Block category." },
+        "label": { "type": "string", "description": "Display label." },
+        "createdAt": { "type": "string", "format": "date-time", "description": "Server creation timestamp." },
+        "updatedAt": { "type": "string", "format": "date-time", "description": "Server update timestamp." }
+      },
+      "required": ["userId", "kind", "label", "createdAt", "updatedAt"]
+    }
+  },
+  "firestore": {
+    "/users/{userId}": {
+      "schema": { "$ref": "#/entities/UserWorkspace" },
+      "description": "User workspace document storing onboarding state, profile, upvotes, and joined hubs."
+    },
+    "/users/{userId}/posts/{postId}": {
+      "schema": { "$ref": "#/entities/VibePost" },
+      "description": "User's campus Pulse posts."
+    },
+    "/users/{userId}/vibes/{vibeId}": {
+      "schema": { "$ref": "#/entities/CampusVibe" },
+      "description": "User's ephemeral 24h Campus Vibes."
+    },
+    "/users/{userId}/conversations/{conversationId}": {
+      "schema": { "$ref": "#/entities/Conversation" },
+      "description": "User's Inbox threads and progressive reveal state."
+    },
+    "/users/{userId}/reports/{reportId}": {
+      "schema": { "$ref": "#/entities/SafetyReport" },
+      "description": "User's submitted safety reports and moderation queue."
+    },
+    "/users/{userId}/blocks/{blockId}": {
+      "schema": { "$ref": "#/entities/BlockedItem" },
+      "description": "User's blocked profiles and threads."
+    }
+  }
+}

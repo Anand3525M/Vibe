@@ -1,0 +1,266 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    // Global safety net: deny everything by default
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    // --- Primitive Helpers ---
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isOwner(userId) {
+      return isSignedIn() && request.auth.uid == userId;
+    }
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function isValidTone(tone) {
+      return tone in ['violet', 'deep', 'slate'];
+    }
+
+    // --- Entity Validation Helpers ---
+    function isValidProfileMap(p) {
+      return p is map &&
+             p.keys().hasAll(['id', 'name', 'pseudonym', 'initials', 'handle', 'year', 'major', 'bio', 'campus', 'email', 'avatarTone', 'interests', 'activity']) &&
+             p.keys().hasOnly(['id', 'name', 'pseudonym', 'initials', 'handle', 'year', 'major', 'bio', 'campus', 'email', 'avatarTone', 'interests', 'activity']) &&
+             p.id is string && p.id.size() >= 1 && p.id.size() <= 128 &&
+             p.name is string && p.name.size() >= 1 && p.name.size() <= 80 &&
+             p.pseudonym is string && p.pseudonym.size() >= 1 && p.pseudonym.size() <= 60 &&
+             p.initials is string && p.initials.size() >= 1 && p.initials.size() <= 4 &&
+             p.handle is string && p.handle.size() >= 1 && p.handle.size() <= 60 &&
+             p.year is string && p.year.size() >= 1 && p.year.size() <= 40 &&
+             p.major is string && p.major.size() >= 1 && p.major.size() <= 80 &&
+             p.bio is string && p.bio.size() <= 300 &&
+             p.campus is string && p.campus.size() >= 1 && p.campus.size() <= 120 &&
+             p.email is string && p.email.size() <= 160 &&
+             p.avatarTone is string && isValidTone(p.avatarTone) &&
+             p.interests is list && p.interests.size() <= 20 && (p.interests.size() == 0 || p.interests[0] is string) &&
+             p.activity is string && p.activity.size() <= 200;
+    }
+
+    function isValidWorkspace(data, userId) {
+      return data.userId is string && data.userId == userId &&
+             data.finishedOnboarding is bool &&
+             data.campusVerified is bool &&
+             data.bannerDismissed is bool &&
+             isValidProfileMap(data.profile) &&
+             data.votedPostIds is list && data.votedPostIds.size() <= 500 && (data.votedPostIds.size() == 0 || data.votedPostIds[0] is string) &&
+             data.joinedHubIds is list && data.joinedHubIds.size() <= 50 && (data.joinedHubIds.size() == 0 || data.joinedHubIds[0] is string) &&
+             data.createdAt is timestamp && data.createdAt <= request.time &&
+             data.updatedAt is timestamp && data.updatedAt <= request.time;
+    }
+
+    function isValidPost(data, userId) {
+      return data.userId is string && data.userId == userId &&
+             data.authorId is string && data.authorId.size() >= 1 && data.authorId.size() <= 128 &&
+             data.author is string && data.author.size() >= 1 && data.author.size() <= 80 &&
+             data.initials is string && data.initials.size() >= 1 && data.initials.size() <= 4 &&
+             data.handle is string && data.handle.size() >= 1 && data.handle.size() <= 60 &&
+             data.avatarTone is string && isValidTone(data.avatarTone) &&
+             data.time is string && data.time.size() >= 1 && data.time.size() <= 40 &&
+             data.body is string && data.body.size() >= 1 && data.body.size() <= 1000 &&
+             data.tag is string && data.tag.size() >= 1 && data.tag.size() <= 60 &&
+             data.upvotes is int && data.upvotes >= 0 && data.upvotes <= 1000000 &&
+             data.comments is list && data.comments.size() <= 100 && (data.comments.size() == 0 || data.comments[0] is map) &&
+             data.hubIds is list && data.hubIds.size() <= 20 && (data.hubIds.size() == 0 || data.hubIds[0] is string) &&
+             data.anonymous is bool &&
+             data.createdAtMillis is int && data.createdAtMillis >= 0 &&
+             (!('alias' in data) || (data.alias is string && data.alias.size() <= 80)) &&
+             (!('media' in data) || (data.media is string && data.media.size() <= 200)) &&
+             (!('customMediaUri' in data) || (data.customMediaUri is string && data.customMediaUri.size() <= 1000)) &&
+             (!('reaction' in data) || (data.reaction is string && data.reaction.size() <= 120)) &&
+             data.createdAt is timestamp && data.createdAt <= request.time &&
+             data.updatedAt is timestamp && data.updatedAt <= request.time;
+    }
+
+    function isValidVibe(data, userId) {
+      return data.userId is string && data.userId == userId &&
+             data.authorId is string && data.authorId.size() >= 1 && data.authorId.size() <= 128 &&
+             data.pseudonym is string && data.pseudonym.size() >= 1 && data.pseudonym.size() <= 60 &&
+             data.title is string && data.title.size() >= 1 && data.title.size() <= 120 &&
+             data.description is string && data.description.size() <= 300 &&
+             data.category is string && data.category.size() >= 1 && data.category.size() <= 60 &&
+             data.hours is int && data.hours >= 1 && data.hours <= 48 &&
+             data.createdAtMillis is int && data.createdAtMillis >= 0 &&
+             data.expiresAtMillis is int && data.expiresAtMillis >= data.createdAtMillis &&
+             data.createdAt is timestamp && data.createdAt <= request.time &&
+             data.updatedAt is timestamp && data.updatedAt <= request.time;
+    }
+
+    function isValidConversation(data, userId) {
+      return data.userId is string && data.userId == userId &&
+             data.participantId is string && data.participantId.size() >= 1 && data.participantId.size() <= 128 &&
+             data.name is string && data.name.size() >= 1 && data.name.size() <= 80 &&
+             data.alias is string && data.alias.size() >= 1 && data.alias.size() <= 80 &&
+             data.initials is string && data.initials.size() >= 1 && data.initials.size() <= 4 &&
+             data.avatarTone is string && isValidTone(data.avatarTone) &&
+             data.anonymous is bool &&
+             data.accepted is bool &&
+             data.unread is bool &&
+             data.context is string && data.context.size() >= 1 && data.context.size() <= 240 &&
+             data.preview is string && data.preview.size() <= 300 &&
+             data.time is string && data.time.size() >= 1 && data.time.size() <= 40 &&
+             data.messages is list && data.messages.size() <= 300 && (data.messages.size() == 0 || data.messages[0] is map) &&
+             data.stageLevel is int && data.stageLevel >= 1 && data.stageLevel <= 3 &&
+             data.myOptIn is bool &&
+             data.otherOptIn is bool &&
+             data.updatedOrder is int && data.updatedOrder >= 0 &&
+             (!('anonymousTargetId' in data) || (data.anonymousTargetId is string && data.anonymousTargetId.size() <= 128)) &&
+             data.createdAt is timestamp && data.createdAt <= request.time &&
+             data.updatedAt is timestamp && data.updatedAt <= request.time;
+    }
+
+    function isValidReport(data, userId) {
+      return data.userId is string && data.userId == userId &&
+             data.targetType is string && data.targetType.size() >= 1 && data.targetType.size() <= 60 &&
+             data.targetId is string && data.targetId.size() >= 1 && data.targetId.size() <= 128 &&
+             data.targetName is string && data.targetName.size() >= 1 && data.targetName.size() <= 100 &&
+             data.preview is string && data.preview.size() <= 400 &&
+             data.reason is string && data.reason.size() >= 1 && data.reason.size() <= 120 &&
+             data.reporterId is string && data.reporterId.size() >= 1 && data.reporterId.size() <= 128 &&
+             data.status is string && data.status in ['pending', 'under_review', 'actioned', 'dismissed'] &&
+             data.createdAtMillis is int && data.createdAtMillis >= 0 &&
+             data.createdAt is timestamp && data.createdAt <= request.time &&
+             data.updatedAt is timestamp && data.updatedAt <= request.time;
+    }
+
+    function isValidBlock(data, userId) {
+      return data.userId is string && data.userId == userId &&
+             data.kind is string && data.kind in ['profile', 'thread'] &&
+             data.label is string && data.label.size() >= 1 && data.label.size() <= 120 &&
+             data.createdAt is timestamp && data.createdAt <= request.time &&
+             data.updatedAt is timestamp && data.updatedAt <= request.time;
+    }
+
+    // --- Collection Match Rules ---
+    match /users/{userId} {
+      // PII (email) is strictly isolated to the authenticated owner.
+      allow get: if isOwner(userId) && isValidId(userId);
+      allow list: if false;
+
+      allow create: if isOwner(userId) &&
+                       isValidId(userId) &&
+                       incoming().keys().hasAll(['userId', 'finishedOnboarding', 'campusVerified', 'bannerDismissed', 'profile', 'votedPostIds', 'joinedHubIds', 'createdAt', 'updatedAt']) &&
+                       incoming().keys().hasOnly(['userId', 'finishedOnboarding', 'campusVerified', 'bannerDismissed', 'profile', 'votedPostIds', 'joinedHubIds', 'createdAt', 'updatedAt']) &&
+                       isValidWorkspace(incoming(), userId);
+
+      allow update: if isOwner(userId) &&
+                       isValidId(userId) &&
+                       isValidWorkspace(incoming(), userId) &&
+                       incoming().userId == existing().userId &&
+                       incoming().createdAt == existing().createdAt &&
+                       incoming().diff(existing()).affectedKeys().hasOnly(['finishedOnboarding', 'campusVerified', 'bannerDismissed', 'profile', 'votedPostIds', 'joinedHubIds', 'updatedAt']);
+
+      allow delete: if isOwner(userId) && isValidId(userId);
+
+      match /posts/{postId} {
+        allow get: if isOwner(userId) && isValidId(postId);
+        allow list: if isOwner(userId);
+
+        allow create: if isOwner(userId) &&
+                         isValidId(postId) &&
+                         incoming().keys().hasAll(['userId', 'authorId', 'author', 'initials', 'handle', 'avatarTone', 'time', 'body', 'tag', 'upvotes', 'comments', 'hubIds', 'anonymous', 'createdAtMillis', 'createdAt', 'updatedAt']) &&
+                         incoming().keys().hasOnly(['userId', 'authorId', 'author', 'initials', 'handle', 'avatarTone', 'time', 'body', 'tag', 'upvotes', 'comments', 'hubIds', 'anonymous', 'alias', 'media', 'customMediaUri', 'reaction', 'createdAtMillis', 'createdAt', 'updatedAt']) &&
+                         isValidPost(incoming(), userId);
+
+        allow update: if isOwner(userId) &&
+                         isValidId(postId) &&
+                         isValidPost(incoming(), userId) &&
+                         incoming().userId == existing().userId &&
+                         incoming().createdAt == existing().createdAt &&
+                         incoming().diff(existing()).affectedKeys().hasOnly(['comments', 'upvotes', 'reaction', 'updatedAt']);
+
+        allow delete: if isOwner(userId) && isValidId(postId);
+      }
+
+      match /vibes/{vibeId} {
+        allow get: if isOwner(userId) && isValidId(vibeId);
+        allow list: if isOwner(userId);
+
+        allow create: if isOwner(userId) &&
+                         isValidId(vibeId) &&
+                         incoming().keys().hasAll(['userId', 'authorId', 'pseudonym', 'title', 'description', 'category', 'hours', 'createdAtMillis', 'expiresAtMillis', 'createdAt', 'updatedAt']) &&
+                         incoming().keys().hasOnly(['userId', 'authorId', 'pseudonym', 'title', 'description', 'category', 'hours', 'createdAtMillis', 'expiresAtMillis', 'createdAt', 'updatedAt']) &&
+                         isValidVibe(incoming(), userId);
+
+        allow update: if isOwner(userId) &&
+                         isValidId(vibeId) &&
+                         isValidVibe(incoming(), userId) &&
+                         incoming().userId == existing().userId &&
+                         incoming().createdAt == existing().createdAt &&
+                         incoming().diff(existing()).affectedKeys().hasOnly(['title', 'description', 'updatedAt']);
+
+        allow delete: if isOwner(userId) && isValidId(vibeId);
+      }
+
+      match /conversations/{conversationId} {
+        allow get: if isOwner(userId) && isValidId(conversationId);
+        allow list: if isOwner(userId);
+
+        allow create: if isOwner(userId) &&
+                         isValidId(conversationId) &&
+                         incoming().keys().hasAll(['userId', 'participantId', 'name', 'alias', 'initials', 'avatarTone', 'anonymous', 'accepted', 'unread', 'context', 'preview', 'time', 'messages', 'stageLevel', 'myOptIn', 'otherOptIn', 'updatedOrder', 'createdAt', 'updatedAt']) &&
+                         incoming().keys().hasOnly(['userId', 'participantId', 'name', 'alias', 'initials', 'avatarTone', 'anonymous', 'anonymousTargetId', 'accepted', 'unread', 'context', 'preview', 'time', 'messages', 'stageLevel', 'myOptIn', 'otherOptIn', 'updatedOrder', 'createdAt', 'updatedAt']) &&
+                         isValidConversation(incoming(), userId);
+
+        allow update: if isOwner(userId) &&
+                         isValidId(conversationId) &&
+                         isValidConversation(incoming(), userId) &&
+                         incoming().userId == existing().userId &&
+                         incoming().createdAt == existing().createdAt &&
+                         incoming().diff(existing()).affectedKeys().hasOnly(['accepted', 'unread', 'preview', 'time', 'messages', 'stageLevel', 'myOptIn', 'otherOptIn', 'updatedOrder', 'updatedAt']);
+
+        allow delete: if isOwner(userId) && isValidId(conversationId);
+      }
+
+      match /reports/{reportId} {
+        allow get: if isOwner(userId) && isValidId(reportId);
+        allow list: if isOwner(userId);
+
+        allow create: if isOwner(userId) &&
+                         isValidId(reportId) &&
+                         incoming().keys().hasAll(['userId', 'targetType', 'targetId', 'targetName', 'preview', 'reason', 'reporterId', 'status', 'createdAtMillis', 'createdAt', 'updatedAt']) &&
+                         incoming().keys().hasOnly(['userId', 'targetType', 'targetId', 'targetName', 'preview', 'reason', 'reporterId', 'status', 'createdAtMillis', 'createdAt', 'updatedAt']) &&
+                         isValidReport(incoming(), userId);
+
+        allow update: if isOwner(userId) &&
+                         isValidId(reportId) &&
+                         isValidReport(incoming(), userId) &&
+                         incoming().userId == existing().userId &&
+                         incoming().createdAt == existing().createdAt &&
+                         existing().status in ['pending', 'under_review'] &&
+                         incoming().diff(existing()).affectedKeys().hasOnly(['status', 'updatedAt']);
+
+        allow delete: if isOwner(userId) && isValidId(reportId);
+      }
+
+      match /blocks/{blockId} {
+        allow get: if isOwner(userId) && isValidId(blockId);
+        allow list: if isOwner(userId);
+
+        allow create: if isOwner(userId) &&
+                         isValidId(blockId) &&
+                         incoming().keys().hasAll(['userId', 'kind', 'label', 'createdAt', 'updatedAt']) &&
+                         incoming().keys().hasOnly(['userId', 'kind', 'label', 'createdAt', 'updatedAt']) &&
+                         isValidBlock(incoming(), userId);
+
+        allow update: if false;
+        allow delete: if isOwner(userId) && isValidId(blockId);
+      }
+    }
+  }
+}
