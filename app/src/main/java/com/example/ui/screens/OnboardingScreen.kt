@@ -1,6 +1,7 @@
 package com.example.ui.screens
 
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -26,12 +27,19 @@ import androidx.compose.material.icons.outlined.CheckCircle
 import androidx.compose.material.icons.outlined.Info
 import androidx.compose.material.icons.outlined.LocationOn
 import androidx.compose.material.icons.outlined.SwapHoriz
+import androidx.compose.material.icons.rounded.Check
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.OutlinedTextFieldDefaults
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -61,6 +69,11 @@ fun OnboardingScreen(
     onOpenAbout: () -> Unit,
 ) {
     val scheme = MaterialTheme.colorScheme
+    var campusPickerOpen by remember { mutableStateOf(false) }
+    val selectedCampus = remember(state.onboardingCampusId) {
+        SeedData.campusById(state.onboardingCampusId)
+    }
+
     val canContinue = state.campusVerified &&
         state.onboardingInterests.size >= 3 &&
         state.onboardingName.trim().isNotEmpty()
@@ -120,23 +133,28 @@ fun OnboardingScreen(
                             )
                         }
                         Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                            Eyebrow("SAMPLE CAMPUS")
+                            Eyebrow("CAMPUS COMMUNITY")
                             Text(
-                                text = state.onboardingCampus,
+                                text = selectedCampus.name,
                                 style = MaterialTheme.typography.titleLarge,
                                 color = scheme.onSurface
                             )
+                            Text(
+                                text = "${selectedCampus.location} · @${selectedCampus.domain}",
+                                style = MaterialTheme.typography.labelMedium,
+                                color = scheme.onSurfaceVariant
+                            )
                         }
                         VibeChip(
-                            label = "Change",
+                            label = "Choose",
                             icon = Icons.Outlined.SwapHoriz,
-                            onClick = { viewModel.cycleDemoCampus() },
+                            onClick = { campusPickerOpen = true },
                             modifier = Modifier.testTag("change_campus_button")
                         )
                     }
 
                     Text(
-                        text = "Choose a sample campus for this prototype (.edu or @coet.in).",
+                        text = "Enter any .edu, .ac.in, or @coet.in campus email to join this campus feed.",
                         style = MaterialTheme.typography.labelMedium,
                         color = scheme.onSurfaceVariant
                     )
@@ -145,7 +163,7 @@ fun OnboardingScreen(
                     OutlinedTextField(
                         value = state.onboardingEmail,
                         onValueChange = { viewModel.setOnboardingEmail(it) },
-                        placeholder = { Text("you@college.edu or @coet.in") },
+                        placeholder = { Text("you@${selectedCampus.domain} or .edu / .ac.in") },
                         singleLine = true,
                         keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Email),
                         shape = RoundedCornerShape(20.dp),
@@ -166,7 +184,11 @@ fun OnboardingScreen(
                             modifier = Modifier.size(18.dp)
                         )
                         Text(
-                            text = if (state.campusVerified) "Format accepted · simulated" else "No real verification email is sent.",
+                            text = if (state.campusVerified) {
+                                "Campus domain verified · email stays private"
+                            } else {
+                                "Your email is stored privately in your account and hidden from other students."
+                            },
                             style = MaterialTheme.typography.labelMedium,
                             color = scheme.onSurfaceVariant,
                             modifier = Modifier.weight(1f)
@@ -174,7 +196,7 @@ fun OnboardingScreen(
                     }
 
                     VibeButton(
-                        label = if (state.checkingCampus) "Checking…" else if (state.campusVerified) "Verified (.edu / @coet.in)" else "Check campus email",
+                        label = if (state.checkingCampus) "Checking…" else if (state.campusVerified) "Verified (.edu / .ac.in / @coet.in)" else "Verify campus email",
                         variant = if (state.campusVerified) VibeButtonVariant.Tonal else VibeButtonVariant.Primary,
                         enabled = !state.checkingCampus,
                         onClick = { viewModel.verifyDemoCampus() },
@@ -193,7 +215,7 @@ fun OnboardingScreen(
                         horizontalArrangement = Arrangement.SpaceBetween
                     ) {
                         Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                            Eyebrow("YOUR CAMPUS CARD")
+                            Eyebrow("YOUR LIVE CAMPUS CARD")
                             Text(
                                 text = "A few details help people say hello.",
                                 style = MaterialTheme.typography.titleLarge,
@@ -256,6 +278,19 @@ fun OnboardingScreen(
                         shape = RoundedCornerShape(20.dp),
                         colors = fieldColors,
                         modifier = Modifier.fillMaxWidth()
+                    )
+
+                    Text("What are you looking for?", style = MaterialTheme.typography.labelLarge, color = scheme.onSurface)
+                    OutlinedTextField(
+                        value = state.onboardingLookingFor,
+                        onValueChange = { viewModel.setOnboardingLookingFor(it.take(160)) },
+                        placeholder = { Text("e.g. Study partners, hackathon teammates, coffee walks") },
+                        singleLine = true,
+                        shape = RoundedCornerShape(20.dp),
+                        colors = fieldColors,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("onboarding_looking_for_input")
                     )
 
                     Text("Bio", style = MaterialTheme.typography.labelLarge, color = scheme.onSurface)
@@ -324,7 +359,7 @@ fun OnboardingScreen(
             )
 
             Text(
-                text = "Campus email format check is simulated; your workspace syncs to Cloud Firestore under your Google account.",
+                text = "Your campus card appears live in Discover without your email address.",
                 style = MaterialTheme.typography.labelMedium,
                 color = scheme.onSurfaceVariant,
                 textAlign = TextAlign.Center,
@@ -334,5 +369,69 @@ fun OnboardingScreen(
             )
             Spacer(Modifier.height(8.dp))
         }
+    }
+
+    if (campusPickerOpen) {
+        AlertDialog(
+            onDismissRequest = { campusPickerOpen = false },
+            containerColor = scheme.surfaceContainer,
+            title = { Text("Select your campus") },
+            text = {
+                Column(
+                    modifier = Modifier.verticalScroll(rememberScrollState()),
+                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    SeedData.CAMPUSES.forEach { campus ->
+                        val isSelected = campus.id == state.onboardingCampusId
+                        Surface(
+                            shape = RoundedCornerShape(16.dp),
+                            color = if (isSelected) scheme.primaryContainer else scheme.surfaceContainerLow,
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clip(RoundedCornerShape(16.dp))
+                                .clickable {
+                                    viewModel.selectCampus(campus.id)
+                                    campusPickerOpen = false
+                                }
+                                .testTag("campus_option_${campus.id}")
+                        ) {
+                            Row(
+                                modifier = Modifier.padding(horizontal = 14.dp, vertical = 12.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.SpaceBetween
+                            ) {
+                                Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                                    Text(
+                                        text = campus.name,
+                                        style = MaterialTheme.typography.labelLarge,
+                                        color = if (isSelected) scheme.onPrimaryContainer else scheme.onSurface
+                                    )
+                                    Text(
+                                        text = "${campus.location} · @${campus.domain}",
+                                        style = MaterialTheme.typography.labelMedium,
+                                        color = if (isSelected) scheme.onPrimaryContainer.copy(alpha = 0.8f) else scheme.onSurfaceVariant
+                                    )
+                                }
+                                if (isSelected) {
+                                    Icon(
+                                        imageVector = Icons.Rounded.Check,
+                                        contentDescription = "Selected campus",
+                                        tint = scheme.onPrimaryContainer,
+                                        modifier = Modifier.size(18.dp)
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+            },
+            confirmButton = {
+                VibeButton(
+                    label = "Close",
+                    variant = VibeButtonVariant.Outline,
+                    onClick = { campusPickerOpen = false }
+                )
+            }
+        )
     }
 }

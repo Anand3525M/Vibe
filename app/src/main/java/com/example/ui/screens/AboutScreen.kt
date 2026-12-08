@@ -38,12 +38,12 @@ import com.example.ui.components.VibeIconButton
 import com.example.ui.components.Wordmark
 
 private val aboutReminders = listOf(
-    "You sign in with Google via Jetpack Credential Manager. Every post, Vibe, inbox thread, report, and block is stored in Cloud Firestore scoped to your account.",
-    "College email checks (.edu or @coet.in) validate domain formatting locally to unlock the campus badge; no external university SSO directory is queried.",
-    "Masked aliases in the feed and anonymous DMs protect display identity inside your workspace while preserving moderation tracking.",
-    "Report and block controls write directly to Firestore's moderation queue, demonstrating the 3-distinct-reports auto-hide threshold and state locks.",
-    "Messages and 3-stage progressive identity reveals sync in real time with Cloud Firestore and support Gemini-powered icebreakers and post polish via Firebase AI Logic + App Check.",
-    "Photo Picker selections use Android's zero-permission system picker; Vibes expire automatically after their 1–24 hour window."
+    "You sign in with Google via Jetpack Credential Manager. Shared campus feeds, custom Hubs, 24h Vibes, reports, and 2-party DMs sync live across students in Cloud Firestore.",
+    "Campus email checks (.edu, .ac.in, or @coet.in) verify domain formatting while keeping your email address strictly private inside your personal workspace document.",
+    "Masked aliases in Pulse, Discover, and anonymous DMs protect display identity until both people mutually opt in through the 3-stage reveal.",
+    "Report and block controls write directly to your campus moderation queue, applying the 3-distinct-reports auto-hide threshold and state locks.",
+    "Messages and progressive identity reveals support Gemini-powered icebreakers, post polish, and streaming thread recaps via Firebase AI Logic + App Check.",
+    "Photo Picker selections use Android's zero-permission system picker (10 MB cap); Vibes expire automatically after their 1–24 hour window."
 )
 
 @Composable

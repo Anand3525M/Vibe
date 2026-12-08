@@ -22,6 +22,7 @@ import com.example.data.VibePost
 import com.example.data.VibeRepository
 import com.google.firebase.firestore.FirebaseFirestoreException
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.Flow
@@ -31,6 +32,8 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.catch
 import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.flatMapLatest
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.flow.update
@@ -48,13 +51,17 @@ data class SafetyTarget(
 data class VibeUiState(
     val ready: Boolean = false,
     val syncError: String? = null,
+    val currentUserId: String = "",
+    val campusId: String = "northstar",
     val finishedOnboarding: Boolean = false,
     val campusVerified: Boolean = false,
     val checkingCampus: Boolean = false,
     val bannerDismissed: Boolean = false,
     val profile: StudentProfile = SeedData.INITIAL_PROFILE,
+    val campusProfiles: List<StudentProfile> = emptyList(),
     val posts: List<VibePost> = emptyList(),
     val vibes: List<CampusVibe> = emptyList(),
+    val hubs: List<Hub> = emptyList(),
     val votedPostIds: Set<String> = emptySet(),
     val joinedHubIds: Set<String> = setOf("tech", "music"),
     val conversations: List<Conversation> = emptyList(),
@@ -67,8 +74,10 @@ data class VibeUiState(
     val inboxMode: String = "Messages",
     val composerOpen: Boolean = false,
     val vibeComposerOpen: Boolean = false,
+    val hubComposerOpen: Boolean = false,
     val safetyTarget: SafetyTarget? = null,
     val toastMessage: String? = null,
+    val onboardingCampusId: String = "northstar",
     val onboardingCampus: String = SeedData.INITIAL_PROFILE.campus,
     val onboardingEmail: String = "maya@northstar.edu",
     val onboardingName: String = SeedData.INITIAL_PROFILE.name,
@@ -76,6 +85,7 @@ data class VibeUiState(
     val onboardingYear: String = SeedData.INITIAL_PROFILE.year,
     val onboardingMajor: String = SeedData.INITIAL_PROFILE.major,
     val onboardingBio: String = SeedData.INITIAL_PROFILE.bio,
+    val onboardingLookingFor: String = SeedData.INITIAL_PROFILE.lookingFor,
     val onboardingAvatarTone: String = AvatarTone.VIOLET.key,
     val onboardingInterests: Set<String> = setOf("Dev / Tech", "Music", "Design"),
 ) {
@@ -95,14 +105,21 @@ data class VibeUiState(
             !blockedIds.contains(post.authorId) && !hiddenByReportsIds.contains(post.id)
         }
 
+    val discoverableStudents: List<StudentProfile>
+        get() = campusProfiles.filter { it.id != currentUserId && it.id !in blockedIds }
+
     val pendingRequestCount: Int
         get() = conversations.count { convo ->
             !convo.accepted && !isConversationBlocked(convo)
         }
 
+    fun isPostVoted(post: VibePost): Boolean =
+        (currentUserId.isNotBlank() && currentUserId in post.upvotedBy) || post.id in votedPostIds
+
     fun isConversationBlocked(conversation: Conversation): Boolean {
         if (blockedIds.contains(conversation.id)) return true
-        if (!conversation.anonymous && blockedIds.contains(conversation.participantId)) return true
+        val otherId = conversation.memberUids.firstOrNull { it != currentUserId } ?: conversation.participantId
+        if (!conversation.anonymous && blockedIds.contains(otherId)) return true
         if (conversation.anonymous && conversation.anonymousTargetId != null && blockedIds.contains(conversation.anonymousTargetId)) return true
         return false
     }
@@ -122,8 +139,10 @@ private data class TransientState(
     val inboxMode: String = "Messages",
     val composerOpen: Boolean = false,
     val vibeComposerOpen: Boolean = false,
+    val hubComposerOpen: Boolean = false,
     val safetyTarget: SafetyTarget? = null,
     val toastMessage: String? = null,
+    val onboardingCampusId: String = "northstar",
     val onboardingCampus: String = SeedData.INITIAL_PROFILE.campus,
     val onboardingEmail: String = "maya@northstar.edu",
     val onboardingName: String = SeedData.INITIAL_PROFILE.name,
@@ -131,10 +150,12 @@ private data class TransientState(
     val onboardingYear: String = SeedData.INITIAL_PROFILE.year,
     val onboardingMajor: String = SeedData.INITIAL_PROFILE.major,
     val onboardingBio: String = SeedData.INITIAL_PROFILE.bio,
+    val onboardingLookingFor: String = SeedData.INITIAL_PROFILE.lookingFor,
     val onboardingAvatarTone: String = AvatarTone.VIOLET.key,
     val onboardingInterests: Set<String> = setOf("Dev / Tech", "Music", "Design"),
 )
 
+@OptIn(ExperimentalCoroutinesApi::class)
 class VibeViewModel(
     private val repository: VibeRepository,
     private val aiRepository: VibeAiRepository,
@@ -169,8 +190,16 @@ class VibeViewModel(
     fun seedWorkspaceIfNeeded() {
         viewModelScope.launch {
             transient.update { it.copy(seedError = null) }
-            val result = repository.ensureSeeded(currentUserId, initialDisplayName, initialEmail)
-            result.onFailure { error ->
+            val result = repository.ensureWorkspaceAndCampusSeeded(currentUserId, initialDisplayName, initialEmail)
+            result.onSuccess { resolvedCampusId ->
+                val campus = SeedData.campusById(resolvedCampusId)
+                transient.update { tr ->
+                    tr.copy(
+                        onboardingCampusId = campus.id,
+                        onboardingCampus = campus.name,
+                    )
+                }
+            }.onFailure { error ->
                 transient.update {
                     it.copy(seedError = error.localizedMessage ?: "Failed to initialize cloud workspace.")
                 }
@@ -191,53 +220,80 @@ class VibeViewModel(
             }
 
     private val appStateFlow = repository.observeAppState(currentUserId).asSafeUiState("workspace")
-    private val postsFlow = repository.observePosts(currentUserId).asSafeUiState("posts")
-    private val vibesFlow = repository.observeVibes(currentUserId).asSafeUiState("vibes")
     private val conversationsFlow = repository.observeConversations(currentUserId).asSafeUiState("conversations")
-    private val reportsFlow = repository.observeReports(currentUserId).asSafeUiState("reports")
     private val blocksFlow = repository.observeBlocks(currentUserId).asSafeUiState("blocks")
 
-    private val databaseFlows = combine(
+    private val activeCampusIdFlow: Flow<String> = combine(
         appStateFlow,
-        postsFlow,
-        vibesFlow,
+        transient.map { it.onboardingCampusId }.distinctUntilChanged(),
+    ) { appState, onboardingCampusId ->
+        val persisted = (appState as? UiState.Success)?.data
+        if (persisted != null && persisted.finishedOnboarding) {
+            persisted.campusId.ifBlank { "northstar" }
+        } else {
+            onboardingCampusId.ifBlank { persisted?.campusId ?: "northstar" }
+        }
+    }.distinctUntilChanged()
+
+    private val campusBundleFlow: Flow<CampusBundle> = activeCampusIdFlow.flatMapLatest { campusId ->
+        combine(
+            repository.observeCampusProfiles(campusId).asSafeUiState("profiles"),
+            repository.observePosts(campusId).asSafeUiState("posts"),
+            repository.observeVibes(campusId).asSafeUiState("vibes"),
+            repository.observeHubs(campusId).asSafeUiState("hubs"),
+            repository.observeReports(campusId).asSafeUiState("reports"),
+        ) { profiles, posts, vibes, hubs, reports ->
+            CampusBundle(campusId, profiles, posts, vibes, hubs, reports)
+        }
+    }
+
+    private val personalBundleFlow = combine(
+        appStateFlow,
         conversationsFlow,
-        reportsFlow,
-    ) { appState, posts, vibes, conversations, reports ->
-        DatabaseBundle(appState, posts, vibes, conversations, reports)
+        blocksFlow,
+    ) { appState, conversations, blocks ->
+        PersonalBundle(appState, conversations, blocks)
     }
 
     val uiState: StateFlow<VibeUiState> = combine(
-        databaseFlows,
-        blocksFlow,
+        personalBundleFlow,
+        campusBundleFlow,
         transient,
-    ) { db, blocksState, tr ->
-        val workspaceState = db.appState
+    ) { personal, campus, tr ->
+        val workspaceState = personal.appState
         val persisted = (workspaceState as? UiState.Success)?.data
-        val posts = (db.posts as? UiState.Success)?.data ?: emptyList()
-        val vibes = (db.vibes as? UiState.Success)?.data ?: emptyList()
-        val conversations = (db.conversations as? UiState.Success)?.data ?: emptyList()
-        val reports = (db.reports as? UiState.Success)?.data ?: emptyList()
-        val blocks = (blocksState as? UiState.Success)?.data ?: emptyList()
+        val profiles = (campus.profiles as? UiState.Success)?.data ?: emptyList()
+        val posts = (campus.posts as? UiState.Success)?.data ?: emptyList()
+        val vibes = (campus.vibes as? UiState.Success)?.data ?: emptyList()
+        val hubs = (campus.hubs as? UiState.Success)?.data ?: emptyList()
+        val reports = (campus.reports as? UiState.Success)?.data ?: emptyList()
+        val conversations = (personal.conversations as? UiState.Success)?.data ?: emptyList()
+        val blocks = (personal.blocks as? UiState.Success)?.data ?: emptyList()
 
         val firstError = tr.seedError
             ?: (workspaceState as? UiState.Error)?.message
-            ?: (db.posts as? UiState.Error)?.message
-            ?: (db.vibes as? UiState.Error)?.message
-            ?: (db.conversations as? UiState.Error)?.message
-            ?: (db.reports as? UiState.Error)?.message
-            ?: (blocksState as? UiState.Error)?.message
+            ?: (campus.profiles as? UiState.Error)?.message
+            ?: (campus.posts as? UiState.Error)?.message
+            ?: (campus.vibes as? UiState.Error)?.message
+            ?: (campus.hubs as? UiState.Error)?.message
+            ?: (campus.reports as? UiState.Error)?.message
+            ?: (personal.conversations as? UiState.Error)?.message
+            ?: (personal.blocks as? UiState.Error)?.message
 
         VibeUiState(
             ready = persisted != null || firstError != null,
             syncError = if (persisted == null) firstError else null,
+            currentUserId = currentUserId,
+            campusId = campus.campusId,
             finishedOnboarding = persisted?.finishedOnboarding ?: false,
             campusVerified = persisted?.campusVerified ?: false,
             checkingCampus = tr.checkingCampus,
             bannerDismissed = persisted?.bannerDismissed ?: false,
             profile = persisted?.profile ?: SeedData.INITIAL_PROFILE.copy(id = currentUserId),
+            campusProfiles = profiles,
             posts = posts,
             vibes = vibes,
+            hubs = hubs,
             votedPostIds = persisted?.votedPostIds ?: emptySet(),
             joinedHubIds = persisted?.joinedHubIds ?: setOf("tech", "music"),
             conversations = conversations,
@@ -250,8 +306,10 @@ class VibeViewModel(
             inboxMode = tr.inboxMode,
             composerOpen = tr.composerOpen,
             vibeComposerOpen = tr.vibeComposerOpen,
+            hubComposerOpen = tr.hubComposerOpen,
             safetyTarget = tr.safetyTarget,
             toastMessage = tr.toastMessage,
+            onboardingCampusId = tr.onboardingCampusId,
             onboardingCampus = tr.onboardingCampus,
             onboardingEmail = tr.onboardingEmail,
             onboardingName = tr.onboardingName,
@@ -259,13 +317,14 @@ class VibeViewModel(
             onboardingYear = tr.onboardingYear,
             onboardingMajor = tr.onboardingMajor,
             onboardingBio = tr.onboardingBio,
+            onboardingLookingFor = tr.onboardingLookingFor,
             onboardingAvatarTone = tr.onboardingAvatarTone,
             onboardingInterests = tr.onboardingInterests,
         )
     }.stateIn(
         scope = viewModelScope,
         started = SharingStarted.WhileSubscribed(5_000),
-        initialValue = VibeUiState()
+        initialValue = VibeUiState(currentUserId = currentUserId)
     )
 
     fun notify(message: String) {
@@ -307,16 +366,36 @@ class VibeViewModel(
         }
     }
 
-    fun cycleDemoCampus() {
-        val campuses = SeedData.DEMO_CAMPUSES
-        val current = transient.value.onboardingCampus
-        val next = campuses[(campuses.indexOf(current) + 1) % campuses.size]
-        transient.update { it.copy(onboardingCampus = next) }
-        if (uiState.value.campusVerified) {
-            launchWrite {
-                repository.updateWorkspace(currentUserId, mapOf("campusVerified" to false))
-            }
+    fun selectCampus(campusId: String) {
+        val campus = SeedData.campusById(campusId)
+        val currentEmail = transient.value.onboardingEmail.trim()
+        val isSampleEmail = currentEmail == "maya@northstar.edu" ||
+            SeedData.CAMPUSES.any { currentEmail.equals("maya@${it.domain}", ignoreCase = true) }
+        val nextEmail = if (isSampleEmail) "maya@${campus.domain}" else currentEmail
+
+        transient.update {
+            it.copy(
+                onboardingCampusId = campus.id,
+                onboardingCampus = campus.name,
+                onboardingEmail = nextEmail
+            )
         }
+        viewModelScope.launch {
+            repository.ensureCampusSeeded(currentUserId, campus.id)
+            val updates = mutableMapOf<String, Any>("campusId" to campus.id)
+            if (uiState.value.campusVerified) {
+                updates["campusVerified"] = false
+            }
+            repository.updateWorkspace(currentUserId, updates)
+        }
+    }
+
+    fun cycleDemoCampus() {
+        val campuses = SeedData.CAMPUSES
+        val currentId = transient.value.onboardingCampusId
+        val idx = campuses.indexOfFirst { it.id == currentId }
+        val next = campuses[(idx + 1) % campuses.size]
+        selectCampus(next.id)
     }
 
     fun setOnboardingName(name: String) = transient.update { it.copy(onboardingName = name) }
@@ -324,6 +403,7 @@ class VibeViewModel(
     fun setOnboardingYear(year: String) = transient.update { it.copy(onboardingYear = year) }
     fun setOnboardingMajor(major: String) = transient.update { it.copy(onboardingMajor = major) }
     fun setOnboardingBio(bio: String) = transient.update { it.copy(onboardingBio = bio) }
+    fun setOnboardingLookingFor(lookingFor: String) = transient.update { it.copy(onboardingLookingFor = lookingFor) }
     fun setOnboardingAvatarTone(tone: String) = transient.update { it.copy(onboardingAvatarTone = tone) }
 
     fun toggleOnboardingInterest(interest: String) {
@@ -339,16 +419,17 @@ class VibeViewModel(
 
     fun verifyDemoCampus() {
         val email = transient.value.onboardingEmail.trim()
-        val valid = Regex("^[^\\s@]+@([^\\s@]+\\.edu|coet\\.in)$", RegexOption.IGNORE_CASE).matches(email)
+        val valid = Regex("^[^\\s@]+@([^\\s@]+\\.(edu|ac\\.in)|coet\\.in)$", RegexOption.IGNORE_CASE).matches(email)
         if (!valid) {
-            notify("Use a .edu or @coet.in address for this verification check.")
+            notify("Use a .edu, .ac.in, or @coet.in campus email address.")
             return
         }
         transient.update { it.copy(checkingCampus = true) }
         viewModelScope.launch {
-            delay(350)
+            delay(300)
             transient.update { it.copy(checkingCampus = false) }
             repository.updateWorkspace(currentUserId, mapOf("campusVerified" to true))
+                .onSuccess { notify("Campus domain verified.") }
                 .onFailure { notify(it.localizedMessage ?: "Failed to save verification.") }
         }
     }
@@ -356,6 +437,7 @@ class VibeViewModel(
     fun completeOnboarding() {
         val state = uiState.value
         if (!state.campusVerified || state.onboardingInterests.size < 3) return
+        val campus = SeedData.campusById(state.onboardingCampusId)
         val cleanName = state.onboardingName.trim().ifBlank { SeedData.INITIAL_PROFILE.name }.take(80)
         val initials = cleanName.split(Regex("\\s+"))
             .mapNotNull { it.firstOrNull()?.uppercaseChar() }
@@ -369,27 +451,46 @@ class VibeViewModel(
             pseudonym = state.onboardingPseudonym.trim().ifBlank { "Quiet Comet" }.take(60),
             initials = initials,
             handle = handle.ifBlank { "student" },
-            campus = state.onboardingCampus.take(120),
+            campus = campus.name,
+            campusId = campus.id,
             email = state.onboardingEmail.trim().take(160),
             year = state.onboardingYear.take(40),
             major = state.onboardingMajor.trim().ifBlank { "Computer Science" }.take(80),
             bio = state.onboardingBio.trim().take(300),
+            lookingFor = state.onboardingLookingFor.trim().ifBlank { "Study partners & campus friends" }.take(200),
             avatarTone = state.onboardingAvatarTone,
             interests = state.onboardingInterests.toList().take(20),
+            activity = "Active on ${campus.name}",
         )
-        launchWrite("Welcome to ${updatedProfile.campus}.") {
-            repository.updateWorkspace(
+        viewModelScope.launch {
+            repository.ensureCampusSeeded(currentUserId, campus.id)
+            val workspaceRes = repository.updateWorkspace(
                 currentUserId,
                 mapOf(
+                    "campusId" to campus.id,
                     "finishedOnboarding" to true,
                     "profile" to updatedProfile.toMap()
                 )
             )
+            if (workspaceRes.isFailure) {
+                notify(workspaceRes.exceptionOrNull()?.localizedMessage ?: "Could not save onboarding.")
+                return@launch
+            }
+            repository.upsertPublicCampusProfile(
+                userId = currentUserId,
+                campusId = campus.id,
+                profile = updatedProfile,
+                campusVerified = true,
+            ).onSuccess {
+                notify("Welcome live to ${campus.name}.")
+            }.onFailure {
+                notify(it.localizedMessage ?: "Saved locally, but could not publish campus card.")
+            }
         }
     }
 
     fun resetToOnboarding() {
-        launchWrite("Returned to campus onboarding.") {
+        launchWrite("Returned to campus setup.") {
             repository.updateWorkspace(currentUserId, mapOf("finishedOnboarding" to false))
         }
     }
@@ -402,16 +503,26 @@ class VibeViewModel(
         transient.update { it.copy(composerOpen = open) }
     }
     fun setVibeComposerOpen(open: Boolean) = transient.update { it.copy(vibeComposerOpen = open) }
+    fun setHubComposerOpen(open: Boolean) = transient.update { it.copy(hubComposerOpen = open) }
 
     fun toggleVote(postId: String) {
         val current = uiState.value
-        val nextVotes = if (postId in current.votedPostIds) {
-            current.votedPostIds - postId
+        val post = current.posts.firstOrNull { it.id == postId } ?: return
+        val currentlyVoted = current.isPostVoted(post)
+        val addingVote = !currentlyVoted
+        val nextVotedIds = if (addingVote) {
+            (current.votedPostIds + postId).toList()
         } else {
-            current.votedPostIds + postId
+            (current.votedPostIds - postId).toList()
         }
         launchWrite {
-            repository.updateWorkspace(currentUserId, mapOf("votedPostIds" to nextVotes.toList().take(500)))
+            repository.togglePostUpvote(
+                userId = currentUserId,
+                campusId = current.campusId,
+                post = post,
+                nextVotedIds = nextVotedIds,
+                addingVote = addingVote,
+            )
         }
     }
 
@@ -424,7 +535,8 @@ class VibeViewModel(
         val newPost = VibePost(
             id = postId,
             userId = currentUserId,
-            authorId = if (anonymous) "anon-$postId" else state.profile.id,
+            campusId = state.campusId,
+            authorId = if (anonymous) "anon-$postId" else currentUserId,
             author = if (anonymous) "Anonymous student" else state.profile.name,
             initials = if (anonymous) "?" else state.profile.initials,
             handle = if (anonymous) "masked" else state.profile.handle,
@@ -434,18 +546,19 @@ class VibeViewModel(
             tag = tag.take(60),
             hubIds = listOfNotNull(hubId),
             upvotes = 0L,
+            upvotedBy = emptyList(),
             comments = emptyList(),
             anonymous = anonymous,
-            alias = if (anonymous) "Anonymous Comet" else null,
+            alias = if (anonymous) state.profile.pseudonym.ifBlank { "Anonymous Comet" } else null,
             customMediaUri = customMediaUri?.take(1000),
             createdAtMillis = now,
         )
         viewModelScope.launch {
-            repository.createPost(currentUserId, newPost)
+            repository.createPost(state.campusId, newPost)
                 .onSuccess {
                     _postPolishState.value = AiUiState.Idle
                     transient.update { it.copy(composerOpen = false, feedFilter = "For you") }
-                    notify("Post shared to Pulse.")
+                    notify("Post shared live to ${state.profile.campus}.")
                 }
                 .onFailure {
                     notify(it.localizedMessage ?: "Could not publish post.")
@@ -456,14 +569,15 @@ class VibeViewModel(
     fun createVibe(title: String, description: String, category: String, hours: Int) {
         val cleanTitle = title.trim().take(120)
         if (cleanTitle.isBlank()) return
+        val state = uiState.value
         val now = System.currentTimeMillis()
         val safeHours = hours.coerceIn(1, 48)
-        val profile = uiState.value.profile
         val vibe = CampusVibe(
             id = "vibe-$now",
             userId = currentUserId,
-            authorId = profile.id,
-            pseudonym = profile.pseudonym.ifBlank { profile.firstName }.take(60),
+            campusId = state.campusId,
+            authorId = currentUserId,
+            pseudonym = state.profile.pseudonym.ifBlank { state.profile.firstName }.take(60),
             title = cleanTitle,
             description = description.trim().take(300),
             category = category.trim().ifBlank { "Spontaneous" }.take(60),
@@ -472,18 +586,19 @@ class VibeViewModel(
             expiresAtMillis = now + safeHours * 3_600_000L,
         )
         viewModelScope.launch {
-            repository.createVibe(currentUserId, vibe)
+            repository.createVibe(state.campusId, vibe)
                 .onSuccess {
                     transient.update { it.copy(vibeComposerOpen = false) }
-                    notify("Vibe posted. Expires in ${safeHours}h.")
+                    notify("Live Vibe posted. Expires in ${safeHours}h.")
                 }
                 .onFailure { notify(it.localizedMessage ?: "Could not create Vibe.") }
         }
     }
 
     fun deleteVibe(vibeId: String) {
+        val campusId = uiState.value.campusId
         launchWrite("Vibe removed.") {
-            repository.deleteVibe(currentUserId, vibeId)
+            repository.deleteVibe(campusId, vibeId)
         }
     }
 
@@ -499,14 +614,14 @@ class VibeViewModel(
         val now = System.currentTimeMillis()
         val comment = PostComment(
             id = "c-$now",
-            authorId = if (anonymous) "anon-comment-$now" else state.profile.id,
+            authorId = if (anonymous) "anon-comment-$now" else currentUserId,
             author = if (anonymous) "Anonymous student" else state.profile.name,
             initials = if (anonymous) "?" else state.profile.initials,
             avatarTone = if (anonymous) AvatarTone.DEEP.key else state.profile.avatarTone,
             body = clean,
             time = "now",
             anonymous = anonymous,
-            alias = if (anonymous) "Night Owl" else null,
+            alias = if (anonymous) state.profile.pseudonym.ifBlank { "Night Owl" } else null,
         )
         val updatedComments = if (replyToCommentId == null) {
             post.comments + comment
@@ -520,7 +635,7 @@ class VibeViewModel(
             }
         }
         launchWrite(if (replyToCommentId != null) "Reply added to thread." else "Comment added.") {
-            repository.updatePostComments(currentUserId, post.id, updatedComments)
+            repository.updatePostComments(state.campusId, post.id, updatedComments)
         }
     }
 
@@ -531,10 +646,66 @@ class VibeViewModel(
 
     fun toggleHub(hub: Hub) {
         val state = uiState.value
-        val joined = hub.id in state.joinedHubIds
-        val next = if (joined) state.joinedHubIds - hub.id else state.joinedHubIds + hub.id
+        val joined = (currentUserId in hub.memberUids) || (hub.id in state.joinedHubIds)
+        val nextJoined = if (joined) state.joinedHubIds - hub.id else state.joinedHubIds + hub.id
         launchWrite(if (joined) "Left ${hub.name}." else "Joined ${hub.name}.") {
-            repository.updateWorkspace(currentUserId, mapOf("joinedHubIds" to next.toList().take(50)))
+            repository.toggleHubMembership(
+                userId = currentUserId,
+                campusId = state.campusId,
+                hub = hub,
+                joining = !joined,
+                nextJoinedHubIds = nextJoined.toList(),
+            )
+        }
+    }
+
+    fun createHub(
+        name: String,
+        category: String,
+        description: String,
+        pinnedEvent: String,
+        eventTime: String,
+    ) {
+        val cleanName = name.trim().take(80)
+        if (cleanName.isBlank()) return
+        val state = uiState.value
+        val now = System.currentTimeMillis()
+        val slug = cleanName.lowercase().replace(Regex("[^a-z0-9]+"), "_").trim('_').take(32).ifBlank { "hub" }
+        val hubId = "hub_${slug}_$now"
+        val iconKey = when (category) {
+            "Tech" -> "code"
+            "Arts" -> "music"
+            "Sports" -> "sports"
+            "Gaming" -> "gaming"
+            "Academic" -> "study"
+            else -> "group"
+        }
+        val hub = Hub(
+            id = hubId,
+            userId = currentUserId,
+            campusId = state.campusId,
+            name = cleanName,
+            category = category.ifBlank { "Community" },
+            description = description.trim().ifBlank { "A live campus space started by ${state.profile.firstName}." }.take(300),
+            iconKey = iconKey,
+            cover = null,
+            members = 1L,
+            active = 1L,
+            memberUids = listOf(currentUserId),
+            pinnedEvent = pinnedEvent.trim().ifBlank { "First campus kickoff" }.take(160),
+            eventTime = eventTime.trim().ifBlank { "This week" }.take(60),
+            createdAtMillis = now,
+        )
+        val nextJoined = (state.joinedHubIds + hubId).toList()
+        viewModelScope.launch {
+            repository.createHub(currentUserId, state.campusId, hub, nextJoined)
+                .onSuccess {
+                    transient.update { it.copy(hubComposerOpen = false) }
+                    notify("Created $cleanName hub live.")
+                }
+                .onFailure {
+                    notify(it.localizedMessage ?: "Could not create hub.")
+                }
         }
     }
 
@@ -557,6 +728,21 @@ class VibeViewModel(
 
     fun setInboxMode(mode: String) = transient.update { it.copy(inboxMode = mode) }
 
+    fun markConversationRead(conversationId: String) {
+        val convo = uiState.value.conversations.firstOrNull { it.id == conversationId } ?: return
+        if (!convo.isUnreadFor(currentUserId)) return
+        val remainingUnread = convo.unreadByUids.filter { it != currentUserId }
+        viewModelScope.launch {
+            repository.updateConversation(
+                convo.id,
+                mapOf(
+                    "unread" to false,
+                    "unreadByUids" to remainingUnread,
+                )
+            )
+        }
+    }
+
     fun startOrOpenConversation(
         person: StudentProfile? = null,
         context: String,
@@ -567,8 +753,12 @@ class VibeViewModel(
         notifyMessage: String? = null,
     ): String? {
         val state = uiState.value
-        val participantId = person?.id ?: (if (anonymous) anonymousTargetId ?: "anon-${state.conversations.size + 1}" else "anon")
-        if (!anonymous && participantId in state.blockedIds) {
+        val rawTargetId = person?.id ?: (if (anonymous) anonymousTargetId ?: "anon-${state.conversations.size + 1}" else "anon")
+        if (rawTargetId == currentUserId) {
+            notify("That’s your own profile.")
+            return null
+        }
+        if (!anonymous && rawTargetId in state.blockedIds) {
             notify("Unblock this profile in Me before starting a conversation.")
             return null
         }
@@ -576,8 +766,8 @@ class VibeViewModel(
             notify("This masked identity is blocked in your settings.")
             return null
         }
-        val existing = state.conversations.firstOrNull {
-            it.participantId == participantId && it.context == context
+        val existing = state.conversations.firstOrNull { convo ->
+            (convo.participantId == rawTargetId || rawTargetId in convo.memberUids) && convo.context == context
         }
         if (existing != null) {
             if (state.isConversationBlocked(existing)) {
@@ -587,29 +777,46 @@ class VibeViewModel(
             transient.update { it.copy(inboxMode = if (existing.accepted) "Messages" else "Requests") }
             return existing.id
         }
+
+        // Determine if target is a real Firebase user or a seeded campus neighbor
+        val matchedCampusDoc = state.campusProfiles.firstOrNull { it.id == rawTargetId }
+        val isRealLivePeer = matchedCampusDoc != null && !matchedCampusDoc.id.startsWith("${state.campusId}_") && SeedData.STUDENTS.none { it.id == matchedCampusDoc.id }
+        val members = if (isRealLivePeer) {
+            listOf(currentUserId, rawTargetId).distinct()
+        } else {
+            listOf(currentUserId)
+        }
+        val unreadFor = if (isRealLivePeer) listOf(rawTargetId) else emptyList()
+
         val now = System.currentTimeMillis()
-        val safeParticipant = participantId.replace(Regex("[^a-zA-Z0-9_\\-]"), "_").take(40)
+        val safeParticipant = rawTargetId.replace(Regex("[^a-zA-Z0-9_\\-]"), "_").take(40)
         val created = Conversation(
             id = "chat-$safeParticipant-$now",
             userId = currentUserId,
-            participantId = participantId.take(128),
+            campusId = state.campusId,
+            memberUids = members,
+            initiatorId = currentUserId,
+            initiatorName = state.profile.name,
+            participantId = rawTargetId.take(128),
             name = (person?.name ?: "Anonymous student").take(80),
             alias = (alias ?: person?.pseudonym ?: "Campus Ghost").take(80),
             initials = (person?.initials ?: "?").take(4),
             avatarTone = person?.avatarTone ?: AvatarTone.DEEP.key,
             anonymous = anonymous,
-            anonymousTargetId = if (anonymous) (anonymousTargetId ?: participantId).take(128) else null,
+            anonymousTargetId = if (anonymous) (anonymousTargetId ?: rawTargetId).take(128) else null,
             accepted = accepted,
             unread = false,
+            unreadByUids = unreadFor,
             context = context.take(240),
             preview = if (accepted) "Say hi — start with why you connected." else "Message request · awaiting response",
             time = "now",
             messages = emptyList(),
             stageLevel = if (anonymous) 1L else 2L,
+            seededPeer = !isRealLivePeer,
             updatedOrder = now,
         )
         viewModelScope.launch {
-            repository.createConversation(currentUserId, created)
+            repository.createConversation(state.campusId, created)
                 .onSuccess {
                     transient.update { it.copy(inboxMode = if (accepted) "Messages" else "Requests") }
                     if (notifyMessage != null) notify(notifyMessage)
@@ -619,8 +826,17 @@ class VibeViewModel(
         return created.id
     }
 
+    private fun resolveAuthorProfile(authorId: String): StudentProfile? {
+        return uiState.value.campusProfiles.firstOrNull { it.id == authorId }
+            ?: SeedData.STUDENTS.firstOrNull { it.id == authorId }
+    }
+
     fun startPostConversation(post: VibePost): String? {
-        val person = if (post.anonymous) null else SeedData.STUDENTS.firstOrNull { it.id == post.authorId }
+        if (!post.anonymous && post.authorId == currentUserId) {
+            notify("That’s your own post.")
+            return null
+        }
+        val person = if (post.anonymous) null else resolveAuthorProfile(post.authorId)
         val snippet = post.body.take(56) + if (post.body.length > 56) "…" else ""
         return startOrOpenConversation(
             person = person,
@@ -633,9 +849,17 @@ class VibeViewModel(
     }
 
     fun startCommentConversation(comment: PostComment, post: VibePost): String? {
-        val person = if (comment.anonymous) null else SeedData.STUDENTS.firstOrNull { it.id == comment.authorId || it.name == comment.author }
-        if (!comment.anonymous && (person == null || person.id == uiState.value.profile.id)) {
-            notify(if (person != null) "That’s your own comment; try replying instead." else "No linked profile on this sample comment.")
+        if (!comment.anonymous && comment.authorId == currentUserId) {
+            notify("That’s your own comment; try replying instead.")
+            return null
+        }
+        val person = if (comment.anonymous) null else (
+            resolveAuthorProfile(comment.authorId)
+                ?: uiState.value.campusProfiles.firstOrNull { it.name == comment.author }
+                ?: SeedData.STUDENTS.firstOrNull { it.name == comment.author }
+            )
+        if (!comment.anonymous && person == null) {
+            notify("Could not find a campus profile for this comment.")
             return null
         }
         val snippet = comment.body.trim().replace(Regex("\\s+"), " ").take(46)
@@ -653,11 +877,11 @@ class VibeViewModel(
         val convo = uiState.value.conversations.firstOrNull { it.id == conversationId } ?: return
         viewModelScope.launch {
             repository.updateConversation(
-                currentUserId,
                 convo.id,
                 mapOf(
                     "accepted" to true,
                     "unread" to false,
+                    "unreadByUids" to emptyList<String>(),
                     "updatedOrder" to System.currentTimeMillis()
                 )
             ).onSuccess {
@@ -673,9 +897,12 @@ class VibeViewModel(
         val convo = uiState.value.conversations.firstOrNull { it.id == conversationId } ?: return
         viewModelScope.launch {
             repository.updateConversation(
-                currentUserId,
                 convo.id,
-                mapOf("accepted" to false, "unread" to false)
+                mapOf(
+                    "accepted" to false,
+                    "unread" to false,
+                    "unreadByUids" to emptyList<String>(),
+                )
             )
             repository.addBlock(
                 currentUserId,
@@ -699,20 +926,24 @@ class VibeViewModel(
         val now = System.currentTimeMillis()
         val newMsg = ChatMessage(
             id = "m-$now",
+            senderId = currentUserId,
             text = body,
             mine = true,
             time = "now"
         )
         val updatedMessages = (convo.messages + newMsg).map { it.toMap() }
+        val recipientUids = convo.memberUids.filter { it != currentUserId }
+        val nextStage = if (convo.messages.size + 1 >= 20 && convo.stageLevel < 3L) 3L else convo.stageLevel
         launchWrite {
             repository.updateConversation(
-                currentUserId,
                 convo.id,
                 mapOf(
                     "preview" to body,
                     "time" to "now",
                     "unread" to false,
+                    "unreadByUids" to recipientUids,
                     "messages" to updatedMessages,
+                    "stageLevel" to nextStage,
                     "updatedOrder" to now
                 )
             )
@@ -721,26 +952,30 @@ class VibeViewModel(
 
     fun optInReveal(conversationId: String, simulateMutualConsent: Boolean = false) {
         val convo = uiState.value.conversations.firstOrNull { it.id == conversationId } ?: return
-        val nextMyOptIn = true
-        val nextOtherOptIn = if (simulateMutualConsent) true else convo.otherOptIn
+        val nextOptInUids = (convo.optInUids + currentUserId).distinct().take(2)
+        val otherOptedIn = if (convo.seededPeer) {
+            simulateMutualConsent || convo.otherOptIn
+        } else {
+            convo.memberUids.any { it != currentUserId && it in nextOptInUids }
+        }
         val nextStage = when {
-            nextMyOptIn && nextOtherOptIn && convo.stageLevel >= 2L -> 3L
-            nextMyOptIn && nextOtherOptIn -> 2L
-            convo.stageLevel == 1L && convo.eligibleForStage2 && nextMyOptIn -> 2L
+            otherOptedIn && convo.stageLevel >= 2L -> 3L
+            otherOptedIn -> 2L
+            convo.stageLevel == 1L && convo.eligibleForStage2(currentUserId) -> 2L
             else -> convo.stageLevel
         }
         val msg = if (nextStage > convo.stageLevel) {
             "Mutual consent confirmed — moved to Stage $nextStage."
         } else {
-            "Your opt-in is recorded. Waiting for mutual consent."
+            "Your opt-in is saved. Waiting for mutual consent."
         }
         launchWrite(msg) {
             repository.updateConversation(
-                currentUserId,
                 convo.id,
                 mapOf(
-                    "myOptIn" to nextMyOptIn,
-                    "otherOptIn" to nextOtherOptIn,
+                    "myOptIn" to true,
+                    "otherOptIn" to otherOptedIn,
+                    "optInUids" to nextOptInUids,
                     "stageLevel" to nextStage
                 )
             )
@@ -756,19 +991,21 @@ class VibeViewModel(
         val now = System.currentTimeMillis()
         val pingMsg = ChatMessage(
             id = "ping-$now",
+            senderId = currentUserId,
             text = "Sent a campus meetup invitation (no location shared).",
             mine = true,
             time = "now",
             kind = "meetup_ping"
         )
         val updatedMessages = (convo.messages + pingMsg).takeLast(300).map { it.toMap() }
+        val recipientUids = convo.memberUids.filter { it != currentUserId }
         launchWrite("Meetup invitation sent. No location was shared.") {
             repository.updateConversation(
-                currentUserId,
                 convo.id,
                 mapOf(
                     "preview" to "Meetup invitation sent",
                     "time" to "now",
+                    "unreadByUids" to recipientUids,
                     "messages" to updatedMessages,
                     "updatedOrder" to now
                 )
@@ -801,7 +1038,7 @@ class VibeViewModel(
     fun submitReport(target: SafetyTarget, reason: String) {
         val state = uiState.value
         val existingCount = state.reports.count {
-            it.targetId == target.entityId && it.reporterId == state.profile.id
+            it.targetId == target.entityId && it.reporterId == currentUserId
         }
         if (existingCount > 0) {
             transient.update { it.copy(safetyTarget = null) }
@@ -812,20 +1049,21 @@ class VibeViewModel(
         val report = SafetyReport(
             id = "rep-$now",
             userId = currentUserId,
+            campusId = state.campusId,
             targetType = target.kind.take(60),
             targetId = target.entityId.take(128),
             targetName = target.displayName.take(100),
             preview = target.preview.take(400),
             reason = reason.take(120),
-            reporterId = state.profile.id.take(128),
+            reporterId = currentUserId.take(128),
             status = "pending",
             createdAtMillis = now,
         )
         viewModelScope.launch {
-            repository.createReport(currentUserId, report)
+            repository.createReport(state.campusId, report)
                 .onSuccess {
                     transient.update { it.copy(safetyTarget = null) }
-                    notify("Report added to the moderation queue.")
+                    notify("Report added to the campus moderation queue.")
                 }
                 .onFailure { notify(it.localizedMessage ?: "Could not submit report.") }
         }
@@ -843,7 +1081,7 @@ class VibeViewModel(
             repository.addBlock(currentUserId, block)
                 .onSuccess {
                     transient.update { it.copy(safetyTarget = null) }
-                    notify("${target.displayName} hidden from your workspace.")
+                    notify("${target.displayName} hidden from your feed and inbox.")
                 }
                 .onFailure { notify(it.localizedMessage ?: "Could not apply block.") }
         }
@@ -856,13 +1094,14 @@ class VibeViewModel(
     }
 
     fun updateReportStatus(reportId: String, status: String) {
-        val report = uiState.value.reports.firstOrNull { it.id == reportId } ?: return
+        val state = uiState.value
+        val report = state.reports.firstOrNull { it.id == reportId } ?: return
         if (report.status !in listOf("pending", "under_review")) {
             notify("This report is already finalized as ${report.status}.")
             return
         }
         launchWrite("Report marked ${status.replace('_', ' ')}.") {
-            repository.updateReportStatus(currentUserId, report.id, status)
+            repository.updateReportStatus(state.campusId, report.id, status)
         }
     }
 
@@ -874,6 +1113,7 @@ class VibeViewModel(
         major: String,
         year: String,
         bio: String,
+        lookingFor: String,
         handle: String,
         avatarTone: String,
         interests: List<String>,
@@ -897,12 +1137,27 @@ class VibeViewModel(
             major = major.trim().ifBlank { current.profile.major }.take(80),
             year = year.take(40),
             bio = bio.trim().take(300),
+            lookingFor = lookingFor.trim().ifBlank { current.profile.lookingFor }.take(200),
             handle = handle.trim().ifBlank { current.profile.handle }.take(60),
             avatarTone = avatarTone,
             interests = interests.take(20),
         )
-        launchWrite("Profile saved to cloud.") {
-            repository.updateWorkspace(currentUserId, mapOf("profile" to updatedProfile.toMap()))
+        viewModelScope.launch {
+            val wsRes = repository.updateWorkspace(currentUserId, mapOf("profile" to updatedProfile.toMap()))
+            if (wsRes.isFailure) {
+                notify(wsRes.exceptionOrNull()?.localizedMessage ?: "Failed to save profile.")
+                return@launch
+            }
+            repository.upsertPublicCampusProfile(
+                userId = currentUserId,
+                campusId = current.campusId,
+                profile = updatedProfile,
+                campusVerified = current.campusVerified,
+            ).onSuccess {
+                notify("Profile updated live across ${current.profile.campus}.")
+            }.onFailure {
+                notify(it.localizedMessage ?: "Saved workspace, but campus card update failed.")
+            }
         }
     }
 
@@ -930,9 +1185,10 @@ class VibeViewModel(
         viewModelScope.launch {
             _icebreakerState.value = AiUiState.Loading
             val campus = uiState.value.profile.campus
+            val otherFullName = conversation.counterpartFullName(currentUserId)
             val displayedName = when {
-                conversation.stageLevel >= 3L -> conversation.name
-                conversation.stageLevel == 2L && !conversation.anonymous -> conversation.name.split(" ").firstOrNull() ?: conversation.alias
+                conversation.stageLevel >= 3L -> otherFullName
+                conversation.stageLevel == 2L && !conversation.anonymous -> otherFullName.split(" ").firstOrNull() ?: conversation.alias
                 else -> conversation.alias
             }
             aiRepository.suggestIcebreakers(conversation.context, displayedName, campus)
@@ -967,11 +1223,18 @@ class VibeViewModel(
         _threadRecapState.value = AiUiState.Idle
     }
 
-    private data class DatabaseBundle(
+    private data class PersonalBundle(
         val appState: UiState<PersistedAppState?>,
+        val conversations: UiState<List<Conversation>>,
+        val blocks: UiState<List<BlockedItem>>,
+    )
+
+    private data class CampusBundle(
+        val campusId: String,
+        val profiles: UiState<List<StudentProfile>>,
         val posts: UiState<List<VibePost>>,
         val vibes: UiState<List<CampusVibe>>,
-        val conversations: UiState<List<Conversation>>,
+        val hubs: UiState<List<Hub>>,
         val reports: UiState<List<SafetyReport>>,
     )
 }

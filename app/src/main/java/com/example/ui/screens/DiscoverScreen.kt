@@ -17,11 +17,11 @@ import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.outlined.Send
 import androidx.compose.material.icons.outlined.AutoAwesome
 import androidx.compose.material.icons.outlined.Block
 import androidx.compose.material.icons.outlined.Flag
 import androidx.compose.material.icons.outlined.Schedule
-import androidx.compose.material.icons.outlined.Send
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
@@ -57,11 +57,10 @@ fun DiscoverScreen(
     onOpenConversation: (String) -> Unit,
 ) {
     val scheme = MaterialTheme.colorScheme
-    val discoverFilters = remember { listOf("All", "Shared interests", "1st year", "2nd year", "3rd year", "4th year") }
+    val discoverFilters = remember { listOf("All", "Shared interests", "1st year", "2nd year", "3rd year", "4th year", "Graduate") }
 
-    val visibleStudents = remember(state.blockedIds, state.discoverFilter, state.profile.interests) {
-        SeedData.STUDENTS
-            .filter { it.id != state.profile.id && it.id !in state.blockedIds }
+    val visibleStudents = remember(state.discoverableStudents, state.discoverFilter, state.profile.interests) {
+        state.discoverableStudents
             .filter { student ->
                 when (state.discoverFilter) {
                     "All" -> true
@@ -73,7 +72,10 @@ fun DiscoverScreen(
     }
 
     val pendingStudentIds = remember(state.conversations) {
-        state.conversations.filter { !it.accepted }.map { it.participantId }.toSet()
+        state.conversations
+            .filter { !it.accepted }
+            .flatMap { listOf(it.participantId) + it.memberUids }
+            .toSet()
     }
 
     Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.TopCenter) {
@@ -135,7 +137,9 @@ fun DiscoverScreen(
                     val score = state.sharedInterestScore(student)
                     val activeVibe = state.vibes.firstOrNull { it.authorId == student.id }
                     val requestPending = student.id in pendingStudentIds
-                    val alreadyConnected = state.conversations.any { it.participantId == student.id && it.accepted }
+                    val alreadyConnected = state.conversations.any {
+                        (it.participantId == student.id || student.id in it.memberUids) && it.accepted
+                    }
 
                     DiscoverProfileCard(
                         student = student,
@@ -146,7 +150,9 @@ fun DiscoverScreen(
                         alreadyConnected = alreadyConnected,
                         onConnect = {
                             if (alreadyConnected) {
-                                val existing = state.conversations.firstOrNull { it.participantId == student.id && it.accepted }
+                                val existing = state.conversations.firstOrNull {
+                                    (it.participantId == student.id || student.id in it.memberUids) && it.accepted
+                                }
                                 if (existing != null) onOpenConversation(existing.id)
                             } else {
                                 viewModel.requestDiscoveryConnection(student)
@@ -266,6 +272,14 @@ private fun DiscoverProfileCard(
                 }
             }
 
+            if (student.lookingFor.isNotBlank()) {
+                Text(
+                    text = "Looking for: ${student.lookingFor}",
+                    style = MaterialTheme.typography.labelLarge,
+                    color = scheme.primary
+                )
+            }
+
             Text(
                 text = "Interests: ${student.interests.joinToString(" · ")}",
                 style = MaterialTheme.typography.bodyMedium,
@@ -278,7 +292,7 @@ private fun DiscoverProfileCard(
                     requestPending -> "Request pending"
                     else -> "Request connection"
                 },
-                icon = if (requestPending) Icons.Outlined.Schedule else Icons.Outlined.Send,
+                icon = if (requestPending) Icons.Outlined.Schedule else Icons.AutoMirrored.Outlined.Send,
                 variant = if (requestPending) VibeButtonVariant.Tonal else VibeButtonVariant.Primary,
                 enabled = !requestPending,
                 onClick = onConnect,

@@ -253,7 +253,7 @@ fun PulseScreen(
                             items(state.vibes, key = { it.id }) { vibe ->
                                 VibeTrayCard(
                                     vibe = vibe,
-                                    isMine = vibe.authorId == state.profile.id,
+                                    isMine = vibe.authorId == state.currentUserId || vibe.userId == state.currentUserId,
                                     onDelete = { viewModel.deleteVibe(vibe.id) }
                                 )
                             }
@@ -318,7 +318,7 @@ fun PulseScreen(
                 items(filteredPosts, key = { it.id }) { post ->
                     PostCard(
                         post = post,
-                        voted = post.id in state.votedPostIds,
+                        voted = state.isPostVoted(post),
                         onVote = { viewModel.toggleVote(post.id) },
                         onOpen = { onOpenPost(post.id) },
                         onProfile = {
@@ -437,7 +437,7 @@ fun PostCard(
     val totalComments = remember(post.comments) {
         post.comments.sumOf { 1 + it.replies.size }
     }
-    val displayVotes = post.upvotes + if (voted) 1 else 0
+    val displayVotes = post.upvotes
 
     GlassCard(
         modifier = modifier

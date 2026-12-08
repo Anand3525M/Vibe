@@ -1,9 +1,9 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <string name="app_name">Vibe</string>
-    <string name="prototype_banner_text">Connected to Cloud Firestore &amp; Gemini. Campus domain checks and moderation queues run in preview mode.</string>
+    <string name="prototype_banner_text">Live campus network synced via Cloud Firestore &amp; Gemini AI.</string>
     <string name="about_title">How Vibe works.</string>
-    <string name="about_intro">Vibe connects campus communities with progressive identity reveals, ephemeral Vibes, Cloud Firestore sync, and Gemini writing &amp; recap tools.</string>
+    <string name="about_intro">Vibe connects verified campus students live with shared Pulse feeds, custom Hubs, 24h Vibes, mutual-consent identity reveals, and Gemini AI tools.</string>
     <string name="onboarding_eyebrow">A CAMPUS OF SMALL HELLOS</string>
     <string name="onboarding_title">Find your people, a little at a time.</string>
     <string name="onboarding_subtitle">Start with your campus and what you care about.</string>

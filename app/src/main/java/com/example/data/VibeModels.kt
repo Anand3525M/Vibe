@@ -25,6 +25,14 @@ enum class RevealStage(val level: Int, val label: String) {
     STAGE_3_UNVEILED(3, "Stage 3 · full profile");
 }
 
+@Serializable
+data class CampusInfo(
+    val id: String,
+    val name: String,
+    val location: String,
+    val domain: String,
+)
+
 @Keep
 @IgnoreExtraProperties
 @Serializable
@@ -37,7 +45,9 @@ data class StudentProfile(
     val year: String = "",
     val major: String = "",
     val bio: String = "",
-    val campus: String = "",
+    val lookingFor: String = "Study partners & campus friends",
+    val campus: String = "Northstar University",
+    val campusId: String = "northstar",
     val email: String = "maya@northstar.edu",
     val avatarTone: String = AvatarTone.DEEP.key,
     val interests: List<String> = emptyList(),
@@ -57,11 +67,79 @@ data class StudentProfile(
         "year" to year.take(40).ifBlank { "2nd year" },
         "major" to major.take(80).ifBlank { "Undeclared" },
         "bio" to bio.take(300),
-        "campus" to campus.take(120).ifBlank { SeedData.DEMO_CAMPUSES.first() },
+        "lookingFor" to lookingFor.take(200),
+        "campus" to campus.take(120).ifBlank { SeedData.CAMPUSES.first().name },
+        "campusId" to campusId.take(128).ifBlank { "northstar" },
         "email" to email.take(160),
         "avatarTone" to AvatarTone.fromKey(avatarTone).key,
         "interests" to interests.take(20),
         "activity" to activity.take(200),
+    )
+
+    fun toPublicCampusProfileMap(
+        ownerUid: String,
+        targetCampusId: String,
+        campusVerified: Boolean,
+        seeded: Boolean = false,
+    ): Map<String, Any> = mapOf(
+        "userId" to ownerUid,
+        "campusId" to targetCampusId.take(128).ifBlank { "northstar" },
+        "name" to name.take(80).ifBlank { "Student" },
+        "pseudonym" to pseudonym.take(60).ifBlank { "Quiet Comet" },
+        "initials" to initials.take(4).ifBlank { "ST" },
+        "handle" to handle.take(60).ifBlank { "student" },
+        "year" to year.take(40).ifBlank { "2nd year" },
+        "major" to major.take(80).ifBlank { "Undeclared" },
+        "bio" to bio.take(300),
+        "lookingFor" to lookingFor.take(200),
+        "avatarTone" to AvatarTone.fromKey(avatarTone).key,
+        "interests" to interests.take(20),
+        "activity" to activity.take(200).ifBlank { "Active on Vibe" },
+        "campusVerified" to campusVerified,
+        "seeded" to seeded,
+        "createdAt" to FieldValue.serverTimestamp(),
+        "updatedAt" to FieldValue.serverTimestamp(),
+    )
+}
+
+@Keep
+@IgnoreExtraProperties
+data class CampusProfileDoc(
+    @DocumentId val id: String = "",
+    val userId: String = "",
+    val campusId: String = "northstar",
+    val name: String = "",
+    val pseudonym: String = "",
+    val initials: String = "",
+    val handle: String = "",
+    val year: String = "",
+    val major: String = "",
+    val bio: String = "",
+    val lookingFor: String = "",
+    val avatarTone: String = AvatarTone.DEEP.key,
+    val interests: List<String> = emptyList(),
+    val activity: String = "",
+    val campusVerified: Boolean = false,
+    val seeded: Boolean = false,
+    @ServerTimestamp val createdAt: Timestamp? = null,
+    @ServerTimestamp val updatedAt: Timestamp? = null,
+) {
+    fun toStudentProfile(campusName: String): StudentProfile = StudentProfile(
+        id = id,
+        name = name,
+        pseudonym = pseudonym,
+        initials = initials,
+        handle = handle,
+        year = year,
+        major = major,
+        bio = bio,
+        lookingFor = lookingFor,
+        campus = campusName,
+        campusId = campusId,
+        email = "",
+        avatarTone = avatarTone,
+        interests = interests,
+        activity = activity,
     )
 }
 
@@ -102,6 +180,7 @@ data class PostComment(
 data class VibePost(
     @DocumentId val id: String = "",
     val userId: String = "",
+    val campusId: String = "northstar",
     val authorId: String = "",
     val author: String = "",
     val initials: String = "",
@@ -111,6 +190,7 @@ data class VibePost(
     val body: String = "",
     val tag: String = "",
     val upvotes: Long = 0L,
+    val upvotedBy: List<String> = emptyList(),
     val comments: List<PostComment> = emptyList(),
     val hubIds: List<String> = emptyList(),
     val anonymous: Boolean = false,
@@ -122,8 +202,9 @@ data class VibePost(
     @ServerTimestamp val createdAt: Timestamp? = null,
     @ServerTimestamp val updatedAt: Timestamp? = null,
 ) {
-    fun toCreateMap(ownerUid: String): Map<String, Any> = mapOf(
+    fun toCreateMap(ownerUid: String, targetCampusId: String): Map<String, Any> = mapOf(
         "userId" to ownerUid,
+        "campusId" to targetCampusId.take(128).ifBlank { "northstar" },
         "authorId" to authorId.take(128).ifBlank { ownerUid },
         "author" to author.take(80).ifBlank { "Student" },
         "initials" to initials.take(4).ifBlank { "?" },
@@ -133,6 +214,7 @@ data class VibePost(
         "body" to body.take(1000),
         "tag" to tag.take(60).ifBlank { "Campus life" },
         "upvotes" to upvotes.coerceAtLeast(0L),
+        "upvotedBy" to upvotedBy.take(500),
         "comments" to comments.take(100).map { it.toMap() },
         "hubIds" to hubIds.take(20),
         "anonymous" to anonymous,
@@ -151,6 +233,7 @@ data class VibePost(
 data class CampusVibe(
     @DocumentId val id: String = "",
     val userId: String = "",
+    val campusId: String = "northstar",
     val authorId: String = "",
     val pseudonym: String = "",
     val title: String = "",
@@ -165,8 +248,9 @@ data class CampusVibe(
     @get:Exclude
     val isExpired: Boolean get() = System.currentTimeMillis() > expiresAtMillis
 
-    fun toCreateMap(ownerUid: String): Map<String, Any> = mapOf(
+    fun toCreateMap(ownerUid: String, targetCampusId: String): Map<String, Any> = mapOf(
         "userId" to ownerUid,
+        "campusId" to targetCampusId.take(128).ifBlank { "northstar" },
         "authorId" to authorId.take(128).ifBlank { ownerUid },
         "pseudonym" to pseudonym.take(60).ifBlank { "Quiet Comet" },
         "title" to title.take(120),
@@ -180,32 +264,61 @@ data class CampusVibe(
     )
 }
 
-@Serializable
+@Keep
+@IgnoreExtraProperties
 data class Hub(
-    val id: String,
-    val name: String,
-    val category: String,
-    val description: String,
-    val iconKey: String,
+    @DocumentId val id: String = "",
+    val userId: String = "",
+    val campusId: String = "northstar",
+    val name: String = "",
+    val category: String = "Community",
+    val description: String = "",
+    val iconKey: String = "group",
     val cover: String? = null,
-    val members: Int,
-    val active: Int,
-    val pinnedEvent: String,
-    val eventTime: String,
-)
+    val members: Long = 1L,
+    val active: Long = 1L,
+    val memberUids: List<String> = emptyList(),
+    val pinnedEvent: String = "",
+    val eventTime: String = "",
+    val createdAtMillis: Long = System.currentTimeMillis(),
+    @ServerTimestamp val createdAt: Timestamp? = null,
+    @ServerTimestamp val updatedAt: Timestamp? = null,
+) {
+    fun toCreateMap(ownerUid: String, targetCampusId: String): Map<String, Any> = mapOf(
+        "userId" to ownerUid,
+        "campusId" to targetCampusId.take(128).ifBlank { "northstar" },
+        "name" to name.take(80).ifBlank { "Campus Hub" },
+        "category" to category.take(40).ifBlank { "Community" },
+        "description" to description.take(300).ifBlank { "A campus interest community." },
+        "iconKey" to iconKey.take(40).ifBlank { "group" },
+        "cover" to cover?.take(60)?.takeIf { it.isNotBlank() },
+        "members" to members.coerceAtLeast(0L),
+        "active" to active.coerceAtLeast(0L),
+        "memberUids" to memberUids.take(500),
+        "pinnedEvent" to pinnedEvent.take(160),
+        "eventTime" to eventTime.take(60),
+        "createdAtMillis" to createdAtMillis.coerceAtLeast(0L),
+        "createdAt" to FieldValue.serverTimestamp(),
+        "updatedAt" to FieldValue.serverTimestamp(),
+    ).filterValues { it != null }.mapValues { it.value!! }
+}
 
 @Keep
 @IgnoreExtraProperties
 @Serializable
 data class ChatMessage(
     val id: String = "",
+    val senderId: String = "",
     val text: String = "",
     val mine: Boolean = false,
     val time: String = "",
     val kind: String = "text", // "text" | "meetup_ping"
 ) {
+    fun isFromUser(uid: String): Boolean = if (senderId.isNotBlank()) senderId == uid else mine
+
     fun toMap(): Map<String, Any> = mapOf(
         "id" to id,
+        "senderId" to senderId,
         "text" to text,
         "mine" to mine,
         "time" to time,
@@ -218,6 +331,10 @@ data class ChatMessage(
 data class Conversation(
     @DocumentId val id: String = "",
     val userId: String = "",
+    val campusId: String = "northstar",
+    val memberUids: List<String> = emptyList(),
+    val initiatorId: String = "",
+    val initiatorName: String = "",
     val participantId: String = "",
     val name: String = "",
     val alias: String = "",
@@ -227,6 +344,7 @@ data class Conversation(
     val anonymousTargetId: String? = null,
     val accepted: Boolean = false,
     val unread: Boolean = false,
+    val unreadByUids: List<String> = emptyList(),
     val context: String = "",
     val preview: String = "",
     val time: String = "",
@@ -234,6 +352,8 @@ data class Conversation(
     val stageLevel: Long = 1L,
     val myOptIn: Boolean = false,
     val otherOptIn: Boolean = false,
+    val optInUids: List<String> = emptyList(),
+    val seededPeer: Boolean = false,
     val updatedOrder: Long = System.currentTimeMillis(),
     @ServerTimestamp val createdAt: Timestamp? = null,
     @ServerTimestamp val updatedAt: Timestamp? = null,
@@ -249,21 +369,39 @@ data class Conversation(
     @get:Exclude val totalMessages: Int get() = messages.size
     @get:Exclude val myMessageCount: Int get() = messages.count { it.mine }
     @get:Exclude val theirMessageCount: Int get() = messages.count { !it.mine }
-    @get:Exclude val balanceRatio: Float
-        get() {
-            val maxCount = maxOf(myMessageCount, theirMessageCount)
-            if (maxCount == 0) return 0f
-            return minOf(myMessageCount, theirMessageCount).toFloat() / maxCount.toFloat()
-        }
 
-    @get:Exclude val eligibleForStage2: Boolean
-        get() = totalMessages >= 5 && balanceRatio >= 0.40f
+    fun isUnreadFor(uid: String): Boolean =
+        if (!seededPeer) uid in unreadByUids else unread || (uid in unreadByUids)
 
-    @get:Exclude val eligibleForStage3: Boolean
-        get() = totalMessages >= 20 || (myOptIn && otherOptIn)
+    fun hasUserOptedIn(uid: String): Boolean =
+        (uid in optInUids) || (seededPeer && myOptIn)
 
-    fun toCreateMap(ownerUid: String): Map<String, Any> = mapOf(
+    fun hasOtherOptedIn(uid: String): Boolean =
+        if (seededPeer) otherOptIn else memberUids.any { it != uid && it in optInUids }
+
+    fun counterpartFullName(currentUid: String): String {
+        if (seededPeer || currentUid == initiatorId || initiatorName.isBlank()) return name
+        return initiatorName
+    }
+
+    fun balanceRatioFor(uid: String): Float {
+        if (messages.isEmpty()) return 0f
+        val mineCount = messages.count { it.isFromUser(uid) }
+        val otherCount = messages.size - mineCount
+        val maxCount = maxOf(mineCount, otherCount)
+        if (maxCount == 0) return 0f
+        return minOf(mineCount, otherCount).toFloat() / maxCount.toFloat()
+    }
+
+    fun eligibleForStage2(uid: String): Boolean =
+        totalMessages >= 5 && balanceRatioFor(uid) >= 0.40f
+
+    fun toCreateMap(ownerUid: String, targetCampusId: String): Map<String, Any> = mapOf(
         "userId" to ownerUid,
+        "campusId" to targetCampusId.take(128).ifBlank { "northstar" },
+        "memberUids" to memberUids.ifEmpty { listOf(ownerUid) }.take(2),
+        "initiatorId" to initiatorId.take(128).ifBlank { ownerUid },
+        "initiatorName" to initiatorName.take(80).ifBlank { "Student" },
         "participantId" to participantId.take(128).ifBlank { "student" },
         "name" to name.take(80).ifBlank { "Anonymous student" },
         "alias" to alias.take(80).ifBlank { "Campus Ghost" },
@@ -273,6 +411,7 @@ data class Conversation(
         "anonymousTargetId" to anonymousTargetId?.take(128)?.takeIf { it.isNotBlank() },
         "accepted" to accepted,
         "unread" to unread,
+        "unreadByUids" to unreadByUids.take(2),
         "context" to context.take(240).ifBlank { "Campus hello" },
         "preview" to preview.take(300),
         "time" to time.take(40).ifBlank { "now" },
@@ -280,6 +419,8 @@ data class Conversation(
         "stageLevel" to stageLevel.coerceIn(1L, 3L),
         "myOptIn" to myOptIn,
         "otherOptIn" to otherOptIn,
+        "optInUids" to optInUids.take(2),
+        "seededPeer" to seededPeer,
         "updatedOrder" to updatedOrder.coerceAtLeast(0L),
         "createdAt" to FieldValue.serverTimestamp(),
         "updatedAt" to FieldValue.serverTimestamp(),
@@ -291,6 +432,7 @@ data class Conversation(
 data class SafetyReport(
     @DocumentId val id: String = "",
     val userId: String = "",
+    val campusId: String = "northstar",
     val targetType: String = "",
     val targetId: String = "",
     val targetName: String = "",
@@ -302,8 +444,9 @@ data class SafetyReport(
     @ServerTimestamp val createdAt: Timestamp? = null,
     @ServerTimestamp val updatedAt: Timestamp? = null,
 ) {
-    fun toCreateMap(ownerUid: String): Map<String, Any> = mapOf(
+    fun toCreateMap(ownerUid: String, targetCampusId: String): Map<String, Any> = mapOf(
         "userId" to ownerUid,
+        "campusId" to targetCampusId.take(128).ifBlank { "northstar" },
         "targetType" to targetType.take(60).ifBlank { "post" },
         "targetId" to targetId.take(128).ifBlank { "unknown" },
         "targetName" to targetName.take(100).ifBlank { "Student" },
@@ -341,6 +484,7 @@ data class BlockedItem(
 data class UserWorkspaceDoc(
     @DocumentId val id: String = "",
     val userId: String = "",
+    val campusId: String = "northstar",
     val finishedOnboarding: Boolean = false,
     val campusVerified: Boolean = false,
     val bannerDismissed: Boolean = false,
@@ -352,25 +496,37 @@ data class UserWorkspaceDoc(
 )
 
 object SeedData {
-    val DEMO_CAMPUSES = listOf(
-        "Northstar University",
-        "MGMCoET · Noida (@coet.in)",
-        "Westlake College",
-        "Lakeview Institute"
+    val CAMPUSES = listOf(
+        CampusInfo("northstar", "Northstar University", "Boston, MA", "northstar.edu"),
+        CampusInfo("coet", "MGMCoET · Noida", "Noida, IN", "coet.in"),
+        CampusInfo("iitb", "IIT Bombay", "Mumbai, IN", "iitb.ac.in"),
+        CampusInfo("du", "Delhi University", "New Delhi, IN", "du.ac.in"),
+        CampusInfo("stanford", "Stanford University", "Palo Alto, CA", "stanford.edu"),
+        CampusInfo("nyu", "New York University", "New York, NY", "nyu.edu"),
+        CampusInfo("mit", "MIT", "Cambridge, MA", "mit.edu"),
+        CampusInfo("westlake", "Westlake College", "Seattle, WA", "westlake.edu"),
+        CampusInfo("lakeview", "Lakeview Institute", "Chicago, IL", "lakeview.edu"),
     )
+
+    fun campusById(id: String): CampusInfo = CAMPUSES.firstOrNull { it.id == id } ?: CAMPUSES.first()
 
     val INTEREST_OPTIONS = listOf(
         "Dev / Tech",
-        "Gaming",
         "Music",
         "Design",
+        "Gaming",
         "Sports",
         "Film",
         "Study groups",
-        "Photography"
+        "Photography",
+        "Startups",
+        "AI & ML",
+        "Fitness",
+        "Reading",
+        "Coffee"
     )
 
-    val YEARS = listOf("1st year", "2nd year", "3rd year", "4th year", "Graduate")
+    val YEARS = listOf("1st year", "2nd year", "3rd year", "4th year", "Graduate", "Class of 2027", "Class of 2028")
 
     val FEED_FILTERS = listOf(
         "For you",
@@ -385,7 +541,7 @@ object SeedData {
         "Sports"
     )
 
-    val HUB_CATEGORIES = listOf("All", "Tech", "Gaming", "Arts", "Sports", "Community")
+    val HUB_CATEGORIES = listOf("All", "Tech", "Sports", "Arts", "Gaming", "Academic", "Social", "Community")
 
     val REPORT_REASONS = listOf(
         "Harassment or bullying",
@@ -404,7 +560,9 @@ object SeedData {
         year = "2nd year",
         major = "Computer Science",
         bio = "Building little things, collecting playlists, and always down for a coffee walk.",
+        lookingFor = "Study partners & side project collaborators",
         campus = "Northstar University",
+        campusId = "northstar",
         email = "maya@northstar.edu",
         avatarTone = AvatarTone.DEEP.key,
         interests = listOf("Dev / Tech", "Music", "Design", "Film"),
@@ -412,7 +570,6 @@ object SeedData {
     )
 
     val STUDENTS = listOf(
-        INITIAL_PROFILE,
         StudentProfile(
             id = "amara",
             name = "Amara Lewis",
@@ -422,9 +579,11 @@ object SeedData {
             year = "2nd year",
             major = "Computer Science",
             bio = "Learning in public. Currently deep in systems, playlists, and iced matcha.",
+            lookingFor = "Systems midterm study crew",
             campus = "Northstar University",
+            campusId = "northstar",
             avatarTone = AvatarTone.VIOLET.key,
-            interests = listOf("Dev / Tech", "Music", "Study groups"),
+            interests = listOf("Dev / Tech", "Music", "Study groups", "AI & ML"),
             activity = "Looking for a Sunday build crew"
         ),
         StudentProfile(
@@ -436,9 +595,11 @@ object SeedData {
             year = "3rd year",
             major = "Interaction Design",
             bio = "Designing for the in-between moments. Bring a sketch, leave with a friend.",
+            lookingFor = "Tiny Things Show & Tell co-hosts",
             campus = "Northstar University",
+            campusId = "northstar",
             avatarTone = AvatarTone.DEEP.key,
-            interests = listOf("Design", "Dev / Tech", "Film"),
+            interests = listOf("Design", "Dev / Tech", "Film", "Photography"),
             activity = "Hosting Tiny Things Show & Tell"
         ),
         StudentProfile(
@@ -450,9 +611,11 @@ object SeedData {
             year = "1st year",
             major = "Media & Culture",
             bio = "New to campus. Camera roll mostly sunsets and the cat behind the library.",
+            lookingFor = "Golden hour photo walk buddies",
             campus = "Northstar University",
+            campusId = "northstar",
             avatarTone = AvatarTone.SLATE.key,
-            interests = listOf("Film", "Music", "Photography"),
+            interests = listOf("Film", "Music", "Photography", "Coffee"),
             activity = "Shared a campus photo walk"
         ),
         StudentProfile(
@@ -464,9 +627,11 @@ object SeedData {
             year = "4th year",
             major = "Applied Mathematics",
             bio = "Hack nights, questionable puns, and making the next thing together.",
+            lookingFor = "Hackathon teammates & pickup soccer",
             campus = "Northstar University",
+            campusId = "northstar",
             avatarTone = AvatarTone.DEEP.key,
-            interests = listOf("Dev / Tech", "Sports", "Gaming"),
+            interests = listOf("Dev / Tech", "Sports", "Gaming", "Startups"),
             activity = "Posted a project teammate call"
         )
     )
@@ -531,6 +696,18 @@ object SeedData {
             eventTime = "Fri, 8:00 PM"
         ),
         Hub(
+            id = "study_together",
+            cover = "study",
+            name = "Study Together",
+            category = "Academic",
+            description = "Silent Pomodoro sessions, midterm prep pods, and shared notes.",
+            iconKey = "study",
+            members = 630,
+            active = 24,
+            pinnedEvent = "Library 3rd floor silent sprint",
+            eventTime = "Daily, 7:00 PM"
+        ),
+        Hub(
             id = "confessions",
             cover = "community",
             name = "Confessions",
@@ -544,9 +721,10 @@ object SeedData {
         )
     )
 
-    fun initialVibes(now: Long = System.currentTimeMillis()): List<CampusVibe> = listOf(
+    fun initialVibes(campusId: String, now: Long = System.currentTimeMillis()): List<CampusVibe> = listOf(
         CampusVibe(
-            id = "vibe-study",
+            id = "vibe-study-$campusId",
+            campusId = campusId,
             authorId = "amara",
             pseudonym = "Matcha Circuit",
             title = "Library 3rd floor Systems sprint",
@@ -557,7 +735,8 @@ object SeedData {
             expiresAtMillis = now + 5 * 3_600_000L
         ),
         CampusVibe(
-            id = "vibe-walk",
+            id = "vibe-walk-$campusId",
+            campusId = campusId,
             authorId = "noah",
             pseudonym = "Soft Landing",
             title = "Golden hour campus photo walk",
@@ -568,7 +747,8 @@ object SeedData {
             expiresAtMillis = now + 2 * 3_600_000L
         ),
         CampusVibe(
-            id = "vibe-coffee",
+            id = "vibe-coffee-$campusId",
+            campusId = campusId,
             authorId = "kieran",
             pseudonym = "Paper Sketch",
             title = "Sketchbook & iced espresso",
@@ -591,7 +771,7 @@ object SeedData {
             time = "12 min ago",
             body = "Anyone else revising Systems tonight? Library 3rd floor, around 7. Bring your questions, I’ll bring the snacks.",
             tag = "Study buddies",
-            hubIds = listOf("tech", "hackathons"),
+            hubIds = listOf("tech", "hackathons", "study_together"),
             upvotes = 24,
             media = "study",
             comments = listOf(
@@ -722,25 +902,17 @@ object SeedData {
             tag = "Gaming",
             hubIds = listOf("gaming"),
             upvotes = 16
-        ),
-        VibePost(
-            id = "post-welcome",
-            authorId = "maya",
-            author = "Maya Rivera",
-            initials = "MR",
-            handle = "maya.r",
-            avatarTone = AvatarTone.DEEP.key,
-            time = "3 hrs ago",
-            body = "Trying to make campus feel a little smaller. If you’re new here too, say hi — coffee walks welcome.",
-            tag = "Campus life",
-            hubIds = listOf("confessions"),
-            upvotes = 31
         )
     )
 
-    val INITIAL_CONVERSATIONS = listOf(
+    fun initialConversations(uid: String, myName: String, campusId: String): List<Conversation> = listOf(
         Conversation(
-            id = "chat-amara",
+            id = "chat-$uid-amara",
+            userId = uid,
+            campusId = campusId,
+            memberUids = listOf(uid),
+            initiatorId = uid,
+            initiatorName = myName,
             participantId = "amara",
             name = "Amara Lewis",
             alias = "Matcha Circuit",
@@ -748,20 +920,28 @@ object SeedData {
             avatarTone = AvatarTone.VIOLET.key,
             accepted = true,
             unread = true,
+            unreadByUids = listOf(uid),
             context = "From “Systems study crew”",
             preview = "I’ll save that window table!",
             time = "2m",
             stageLevel = 3,
             myOptIn = true,
             otherOptIn = true,
+            optInUids = listOf(uid, "amara"),
+            seededPeer = true,
             messages = listOf(
-                ChatMessage("m-a1", "Hey! Saw your study buddy post — I’m taking Systems too.", mine = false, time = "7:12"),
-                ChatMessage("m-a2", "Nice, want to compare notes before the quiz?", mine = true, time = "7:15"),
-                ChatMessage("m-a3", "I’ll save that window table!", mine = false, time = "7:17")
+                ChatMessage("m-a1", "amara", "Hey! Saw your study buddy post — I’m taking Systems too.", mine = false, time = "7:12"),
+                ChatMessage("m-a2", uid, "Nice, want to compare notes before the quiz?", mine = true, time = "7:15"),
+                ChatMessage("m-a3", "amara", "I’ll save that window table!", mine = false, time = "7:17")
             )
         ),
         Conversation(
-            id = "chat-ghost",
+            id = "chat-$uid-ghost",
+            userId = uid,
+            campusId = campusId,
+            memberUids = listOf(uid),
+            initiatorId = "noah",
+            initiatorName = "Noah Kim",
             participantId = "noah",
             name = "Noah Kim",
             alias = "Soft Landing",
@@ -771,18 +951,25 @@ object SeedData {
             anonymousTargetId = "anon-comment-1",
             accepted = false,
             unread = true,
+            unreadByUids = listOf(uid),
             context = "Replying to an anonymous campus question",
             preview = "No pressure at all. Lunch tomorrow?",
             time = "18m",
             stageLevel = 1,
+            seededPeer = true,
             messages = listOf(
-                ChatMessage("m-g1", "Your post sounded familiar. This place felt huge to me at first too.", mine = false, time = "10:05"),
-                ChatMessage("m-g2", "Thanks for saying that. I’m still finding my people.", mine = true, time = "10:08"),
-                ChatMessage("m-g3", "No pressure at all. Lunch tomorrow?", mine = false, time = "10:12")
+                ChatMessage("m-g1", "noah", "Your post sounded familiar. This place felt huge to me at first too.", mine = false, time = "10:05"),
+                ChatMessage("m-g2", uid, "Thanks for saying that. I’m still finding my people.", mine = true, time = "10:08"),
+                ChatMessage("m-g3", "noah", "No pressure at all. Lunch tomorrow?", mine = false, time = "10:12")
             )
         ),
         Conversation(
-            id = "chat-kieran",
+            id = "chat-$uid-kieran",
+            userId = uid,
+            campusId = campusId,
+            memberUids = listOf(uid),
+            initiatorId = uid,
+            initiatorName = myName,
             participantId = "kieran",
             name = "Kieran Park",
             alias = "Paper Sketch",
@@ -790,14 +977,16 @@ object SeedData {
             avatarTone = AvatarTone.DEEP.key,
             accepted = true,
             unread = false,
+            unreadByUids = emptyList(),
             context = "From the Tiny Things hub",
             preview = "Bring whatever’s half-finished.",
             time = "1h",
             stageLevel = 2,
+            seededPeer = true,
             messages = listOf(
-                ChatMessage("m-k1", "Would a sketchbook count as a thing I’m building?", mine = true, time = "Yesterday"),
-                ChatMessage("m-k2", "Absolutely. Half-finished things are the whole point.", mine = false, time = "Yesterday"),
-                ChatMessage("m-k3", "Bring whatever’s half-finished.", mine = false, time = "Yesterday")
+                ChatMessage("m-k1", uid, "Would a sketchbook count as a thing I’m building?", mine = true, time = "Yesterday"),
+                ChatMessage("m-k2", "kieran", "Absolutely. Half-finished things are the whole point.", mine = false, time = "Yesterday"),
+                ChatMessage("m-k3", "kieran", "Bring whatever’s half-finished.", mine = false, time = "Yesterday")
             )
         )
     )

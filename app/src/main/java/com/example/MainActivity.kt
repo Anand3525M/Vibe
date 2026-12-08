@@ -278,7 +278,7 @@ fun VibeAppRoot(viewModel: VibeViewModel) {
                                 onBack = { backStack.removeLastOrNull() },
                                 onOpenPost = { postId -> backStack.add(AppRoute.PostDetail(postId)) },
                                 onOpenProfile = { studentId ->
-                                    if (studentId == state.profile.id) {
+                                    if (studentId == state.profile.id || studentId == state.currentUserId) {
                                         backStack.clear()
                                         activeTab = MainTab.Me
                                     } else {
@@ -360,7 +360,7 @@ fun VibeAppRoot(viewModel: VibeViewModel) {
                                 onOpenMe = { activeTab = MainTab.Me },
                                 onOpenPost = { postId -> backStack.add(AppRoute.PostDetail(postId)) },
                                 onOpenProfile = { studentId ->
-                                    if (studentId == state.profile.id) {
+                                    if (studentId == state.profile.id || studentId == state.currentUserId) {
                                         activeTab = MainTab.Me
                                     } else {
                                         backStack.add(AppRoute.StudentProfileDetail(studentId))

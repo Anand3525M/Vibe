@@ -1,6 +1,8 @@
 package com.example.ui.screens
 
+import android.net.Uri
 import androidx.activity.compose.BackHandler
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -27,6 +29,7 @@ import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.automirrored.rounded.Reply
 import androidx.compose.material.icons.outlined.AutoAwesome
 import androidx.compose.material.icons.outlined.Block
+import androidx.compose.material.icons.outlined.Book
 import androidx.compose.material.icons.outlined.CalendarToday
 import androidx.compose.material.icons.outlined.ChatBubbleOutline
 import androidx.compose.material.icons.outlined.Close
@@ -49,6 +52,7 @@ import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -56,10 +60,14 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import coil.compose.AsyncImage
+import com.example.R
 import com.example.ai.AiUiState
 import com.example.data.PostComment
 import com.example.data.RevealStage
@@ -137,7 +145,8 @@ fun PostDetailScreen(
         return
     }
     val scheme = MaterialTheme.colorScheme
-    val voted = post.id in state.votedPostIds
+    val vibeColors = LocalVibeColors.current
+    val voted = state.isPostVoted(post)
     val commentCount = remember(post.comments) { post.comments.sumOf { 1 + it.replies.size } }
     var commentText by remember { mutableStateOf("") }
     var commentAnonymous by remember { mutableStateOf(false) }
@@ -211,6 +220,64 @@ fun PostDetailScreen(
                                 }
                             }
                             Text(text = post.body, style = MaterialTheme.typography.bodyLarge, color = scheme.onSurface)
+                            if (post.customMediaUri != null) {
+                                Box(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .height(190.dp)
+                                        .clip(RoundedCornerShape(16.dp))
+                                        .background(scheme.surfaceContainerHigh)
+                                ) {
+                                    AsyncImage(
+                                        model = Uri.parse(post.customMediaUri),
+                                        contentDescription = "Attached campus photo",
+                                        contentScale = ContentScale.Crop,
+                                        modifier = Modifier.fillMaxSize()
+                                    )
+                                }
+                            } else if (post.media != null) {
+                                val drawableRes = if (post.media == "study") R.drawable.img_campus_study else R.drawable.img_campus_showcase
+                                val caption = if (post.media == "study") "A little study circle" else "Tiny things, big ideas"
+                                val captionIcon = if (post.media == "study") Icons.Outlined.Book else Icons.Outlined.AutoAwesome
+                                Box(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .height(176.dp)
+                                        .clip(RoundedCornerShape(16.dp))
+                                        .background(scheme.surfaceContainerHigh)
+                                ) {
+                                    Image(
+                                        painter = painterResource(id = drawableRes),
+                                        contentDescription = caption,
+                                        contentScale = ContentScale.Crop,
+                                        modifier = Modifier.fillMaxSize()
+                                    )
+                                    Box(
+                                        modifier = Modifier
+                                            .fillMaxSize()
+                                            .background(vibeColors.scrim.copy(alpha = 0.65f))
+                                    )
+                                    Row(
+                                        modifier = Modifier
+                                            .align(Alignment.BottomStart)
+                                            .padding(16.dp),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                    ) {
+                                        Icon(
+                                            imageVector = captionIcon,
+                                            contentDescription = null,
+                                            tint = scheme.onSurface,
+                                            modifier = Modifier.size(18.dp)
+                                        )
+                                        Text(
+                                            text = caption,
+                                            style = MaterialTheme.typography.labelLarge,
+                                            color = scheme.onSurface
+                                        )
+                                    }
+                                }
+                            }
                             VibeChip(label = post.tag)
                             Row(
                                 modifier = Modifier
@@ -219,7 +286,7 @@ fun PostDetailScreen(
                                 horizontalArrangement = Arrangement.spacedBy(12.dp)
                             ) {
                                 VibeButton(
-                                    label = "${post.upvotes + if (voted) 1 else 0}",
+                                    label = "${post.upvotes}",
                                     icon = if (voted) Icons.Rounded.Favorite else Icons.Outlined.FavoriteBorder,
                                     variant = if (voted) VibeButtonVariant.Primary else VibeButtonVariant.Outline,
                                     onClick = { viewModel.toggleVote(post.id) }
@@ -500,13 +567,13 @@ fun HubDetailScreen(
     onOpenConversation: (String) -> Unit,
 ) {
     BackHandler(onBack = onBack)
-    val hub = SeedData.HUBS.firstOrNull { it.id == hubId }
+    val hub = state.hubs.firstOrNull { it.id == hubId } ?: SeedData.HUBS.firstOrNull { it.id == hubId }
     if (hub == null) {
         onBack()
         return
     }
     val scheme = MaterialTheme.colorScheme
-    val joined = hub.id in state.joinedHubIds
+    val joined = (state.currentUserId in hub.memberUids) || (hub.id in state.joinedHubIds)
     val hubPosts = remember(state.visiblePosts, hub.id) {
         state.visiblePosts.filter { hub.id in it.hubIds }
     }
@@ -516,7 +583,7 @@ fun HubDetailScreen(
         Column(modifier = Modifier.widthIn(max = 520.dp).fillMaxSize()) {
             DetailHeader(
                 title = hub.name,
-                subtitle = "${hub.members + if (joined) 1 else 0} members · ${hub.active} active",
+                subtitle = "${hub.members} members · ${hub.active} active",
                 onBack = onBack,
                 action = {
                     VibeIconButton(
@@ -645,7 +712,7 @@ fun HubDetailScreen(
                     items(hubPosts, key = { it.id }) { post ->
                         PostCard(
                             post = post,
-                            voted = post.id in state.votedPostIds,
+                            voted = state.isPostVoted(post),
                             onVote = { viewModel.toggleVote(post.id) },
                             onOpen = { onOpenPost(post.id) },
                             onProfile = { if (!post.anonymous) onOpenProfile(post.authorId) },
@@ -686,12 +753,21 @@ fun ConversationScreen(
     }
     val scheme = MaterialTheme.colorScheme
     val vibeColors = LocalVibeColors.current
+    val currentUid = state.currentUserId
     val blocked = state.isConversationBlocked(conversation)
     val masked = conversation.stage == RevealStage.STAGE_1_MASKED
-    val title = conversation.visibleDisplayName()
+    val title = conversation.visibleDisplayName(currentUid)
+    val userOptedIn = conversation.hasUserOptedIn(currentUid)
+    val isOutgoingLiveRequest = !conversation.accepted && !conversation.seededPeer && conversation.initiatorId == currentUid
     var messageInput by remember { mutableStateOf("") }
     var revealDialogOpen by remember { mutableStateOf(false) }
     var endDialogOpen by remember { mutableStateOf(false) }
+
+    LaunchedEffect(conversation.id, conversation.isUnreadFor(currentUid)) {
+        if (conversation.isUnreadFor(currentUid)) {
+            viewModel.markConversationRead(conversation.id)
+        }
+    }
 
     Column(
         modifier = Modifier
@@ -780,25 +856,49 @@ fun ConversationScreen(
                         item(key = "request_card") {
                             GlassCard(modifier = Modifier.fillMaxWidth()) {
                                 Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                                    Eyebrow("MESSAGE REQUEST")
-                                    Text("A hello with a little context.", style = MaterialTheme.typography.titleLarge, color = scheme.onSurface)
-                                    Text("Accept to open this conversation. Messaging starts masked until both people consent.", style = MaterialTheme.typography.bodyMedium, color = scheme.onSurfaceVariant)
-                                    Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                                    Eyebrow(if (isOutgoingLiveRequest) "OUTGOING REQUEST" else "MESSAGE REQUEST")
+                                    Text(
+                                        text = if (isOutgoingLiveRequest) "Waiting for ${conversation.alias} to accept." else "A hello with a little context.",
+                                        style = MaterialTheme.typography.titleLarge,
+                                        color = scheme.onSurface
+                                    )
+                                    Text(
+                                        text = if (isOutgoingLiveRequest) {
+                                            "Your request is live. Once they accept, you can chat while masked until mutual opt-in."
+                                        } else {
+                                            "Accept to open this conversation. Messaging starts masked until both people consent."
+                                        },
+                                        style = MaterialTheme.typography.bodyMedium,
+                                        color = scheme.onSurfaceVariant
+                                    )
+                                    if (isOutgoingLiveRequest) {
                                         VibeButton(
-                                            label = "Accept request",
-                                            icon = Icons.Rounded.Check,
-                                            onClick = { viewModel.acceptRequest(conversation.id) },
-                                            modifier = Modifier.weight(1f).testTag("accept_request_button")
-                                        )
-                                        VibeButton(
-                                            label = "Decline",
+                                            label = "Withdraw request",
                                             variant = VibeButtonVariant.Outline,
                                             onClick = {
                                                 viewModel.declineRequest(conversation.id)
                                                 onBack()
                                             },
-                                            modifier = Modifier.weight(1f)
+                                            modifier = Modifier.fillMaxWidth()
                                         )
+                                    } else {
+                                        Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                                            VibeButton(
+                                                label = "Accept request",
+                                                icon = Icons.Rounded.Check,
+                                                onClick = { viewModel.acceptRequest(conversation.id) },
+                                                modifier = Modifier.weight(1f).testTag("accept_request_button")
+                                            )
+                                            VibeButton(
+                                                label = "Decline",
+                                                variant = VibeButtonVariant.Outline,
+                                                onClick = {
+                                                    viewModel.declineRequest(conversation.id)
+                                                    onBack()
+                                                },
+                                                modifier = Modifier.weight(1f)
+                                            )
+                                        }
                                     }
                                 }
                             }
@@ -808,7 +908,7 @@ fun ConversationScreen(
                             GlassCard(modifier = Modifier.fillMaxWidth()) {
                                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                                     Eyebrow(conversation.stage.label)
-                                    val ratioText = String.format(Locale.US, "%.2f", conversation.balanceRatio)
+                                    val ratioText = String.format(Locale.US, "%.2f", conversation.balanceRatioFor(currentUid))
                                     Text(
                                         text = when (conversation.stage) {
                                             RevealStage.STAGE_1_MASKED -> "Stage 1: identity masked. Reach 5+ messages (balance >= 0.40) and mutual opt-in for Stage 2."
@@ -824,10 +924,16 @@ fun ConversationScreen(
                                         color = scheme.primary
                                     )
                                     if (conversation.stage != RevealStage.STAGE_3_UNVEILED) {
+                                        val buttonLabel = when {
+                                            userOptedIn && conversation.seededPeer -> "Opted in · simulate mutual consent"
+                                            userOptedIn -> "Opted in · waiting for partner"
+                                            else -> "Opt in to unveiling"
+                                        }
                                         VibeButton(
-                                            label = if (conversation.myOptIn) "Opted in · simulate mutual consent" else "Opt in to unveiling",
+                                            label = buttonLabel,
                                             icon = Icons.Outlined.Visibility,
                                             variant = VibeButtonVariant.Tonal,
+                                            enabled = !userOptedIn || conversation.seededPeer,
                                             onClick = { revealDialogOpen = true },
                                             modifier = Modifier.fillMaxWidth().testTag("opt_in_reveal_button")
                                         )
@@ -854,9 +960,10 @@ fun ConversationScreen(
                     } else {
                         items(conversation.messages, key = { it.id }) { msg ->
                             val isMeetup = msg.kind == "meetup_ping"
+                            val isMine = msg.isFromUser(currentUid)
                             Row(
                                 modifier = Modifier.fillMaxWidth(),
-                                horizontalArrangement = if (msg.mine) Arrangement.End else Arrangement.Start
+                                horizontalArrangement = if (isMine) Arrangement.End else Arrangement.Start
                             ) {
                                 Column(
                                     modifier = Modifier
@@ -865,14 +972,14 @@ fun ConversationScreen(
                                             RoundedCornerShape(
                                                 topStart = 20.dp,
                                                 topEnd = 20.dp,
-                                                bottomStart = if (msg.mine) 20.dp else 6.dp,
-                                                bottomEnd = if (msg.mine) 6.dp else 20.dp
+                                                bottomStart = if (isMine) 20.dp else 6.dp,
+                                                bottomEnd = if (isMine) 6.dp else 20.dp
                                             )
                                         )
                                         .background(
                                             when {
                                                 isMeetup -> scheme.tertiary.copy(alpha = 0.22f)
-                                                msg.mine -> scheme.primaryContainer
+                                                isMine -> scheme.primaryContainer
                                                 else -> scheme.surfaceContainerHigh
                                             }
                                         )
@@ -887,12 +994,12 @@ fun ConversationScreen(
                                     Text(
                                         text = msg.text,
                                         style = MaterialTheme.typography.bodyLarge,
-                                        color = if (msg.mine) scheme.onPrimaryContainer else scheme.onSurface
+                                        color = if (isMine) scheme.onPrimaryContainer else scheme.onSurface
                                     )
                                     Text(
                                         text = msg.time,
                                         style = MaterialTheme.typography.labelMedium,
-                                        color = if (msg.mine) scheme.onPrimaryContainer.copy(alpha = 0.78f) else scheme.onSurfaceVariant
+                                        color = if (isMine) scheme.onPrimaryContainer.copy(alpha = 0.78f) else scheme.onSurfaceVariant
                                     )
                                 }
                             }
@@ -1044,23 +1151,41 @@ fun ConversationScreen(
                 )
             },
             confirmButton = {
-                VibeButton(
-                    label = "Mutual consent · advance stage",
-                    onClick = {
-                        viewModel.optInReveal(conversation.id, simulateMutualConsent = true)
-                        revealDialogOpen = false
-                    }
-                )
+                if (conversation.seededPeer) {
+                    VibeButton(
+                        label = "Mutual consent · advance stage",
+                        onClick = {
+                            viewModel.optInReveal(conversation.id, simulateMutualConsent = true)
+                            revealDialogOpen = false
+                        }
+                    )
+                } else {
+                    VibeButton(
+                        label = "Opt in to unveil",
+                        onClick = {
+                            viewModel.optInReveal(conversation.id, simulateMutualConsent = false)
+                            revealDialogOpen = false
+                        }
+                    )
+                }
             },
             dismissButton = {
-                VibeButton(
-                    label = "Opt in only",
-                    variant = VibeButtonVariant.Outline,
-                    onClick = {
-                        viewModel.optInReveal(conversation.id, simulateMutualConsent = false)
-                        revealDialogOpen = false
-                    }
-                )
+                if (conversation.seededPeer) {
+                    VibeButton(
+                        label = "Opt in only",
+                        variant = VibeButtonVariant.Outline,
+                        onClick = {
+                            viewModel.optInReveal(conversation.id, simulateMutualConsent = false)
+                            revealDialogOpen = false
+                        }
+                    )
+                } else {
+                    VibeButton(
+                        label = "Cancel",
+                        variant = VibeButtonVariant.Outline,
+                        onClick = { revealDialogOpen = false }
+                    )
+                }
             }
         )
     }

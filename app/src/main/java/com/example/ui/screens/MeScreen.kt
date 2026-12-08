@@ -1,5 +1,6 @@
 package com.example.ui.screens
 
+import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -78,21 +79,29 @@ fun MeScreen(
     onOpenConversation: (String) -> Unit,
 ) {
     val scheme = MaterialTheme.colorScheme
-    val isOwnProfile = viewedStudentId == null || viewedStudentId == state.profile.id
+    val isOwnProfile = viewedStudentId == null || viewedStudentId == state.profile.id || viewedStudentId == state.currentUserId
     val displayedProfile = if (isOwnProfile) {
         state.profile
     } else {
-        SeedData.STUDENTS.firstOrNull { it.id == viewedStudentId } ?: state.profile
+        state.campusProfiles.firstOrNull { it.id == viewedStudentId }
+            ?: SeedData.STUDENTS.firstOrNull { it.id == viewedStudentId }
+            ?: state.profile
     }
 
     var page by remember(viewedStudentId) { mutableStateOf(MeSubPage.Profile) }
     var editing by remember { mutableStateOf(false) }
+
+    BackHandler(enabled = page != MeSubPage.Profile || editing) {
+        editing = false
+        page = MeSubPage.Profile
+    }
 
     var nameDraft by remember(displayedProfile) { mutableStateOf(displayedProfile.name) }
     var pseudonymDraft by remember(displayedProfile) { mutableStateOf(displayedProfile.pseudonym) }
     var majorDraft by remember(displayedProfile) { mutableStateOf(displayedProfile.major) }
     var yearDraft by remember(displayedProfile) { mutableStateOf(displayedProfile.year) }
     var bioDraft by remember(displayedProfile) { mutableStateOf(displayedProfile.bio) }
+    var lookingForDraft by remember(displayedProfile) { mutableStateOf(displayedProfile.lookingFor) }
     var handleDraft by remember(displayedProfile) { mutableStateOf(displayedProfile.handle) }
     var toneDraft by remember(displayedProfile) { mutableStateOf(displayedProfile.avatarTone) }
     var interestsDraft by remember(displayedProfile) { mutableStateOf(displayedProfile.interests.toSet()) }
@@ -211,7 +220,7 @@ fun MeScreen(
                                         modifier = Modifier.size(16.dp)
                                     )
                                     Text(
-                                        text = if (state.campusVerified) "Demo campus · ${displayedProfile.pseudonym}" else "Local session",
+                                        text = if (state.campusVerified) "Verified campus · ${displayedProfile.pseudonym}" else "Unverified campus",
                                         style = MaterialTheme.typography.labelLarge,
                                         color = scheme.onPrimaryContainer
                                     )
@@ -223,6 +232,14 @@ fun MeScreen(
                                 style = MaterialTheme.typography.labelMedium,
                                 color = scheme.onSurfaceVariant
                             )
+
+                            if (displayedProfile.lookingFor.isNotBlank()) {
+                                Text(
+                                    text = "Looking for: ${displayedProfile.lookingFor}",
+                                    style = MaterialTheme.typography.labelLarge,
+                                    color = scheme.primary
+                                )
+                            }
 
                             if (displayedProfile.bio.isNotBlank()) {
                                 Text(
@@ -263,7 +280,7 @@ fun MeScreen(
                                         modifier = Modifier.size(18.dp)
                                     )
                                     Text(
-                                        text = "Campus email check is simulated; profile edits sync to your Cloud Firestore workspace.",
+                                        text = "Profile edits sync live to your Cloud Firestore campus card. Your email stays private.",
                                         style = MaterialTheme.typography.labelMedium,
                                         color = scheme.onSurfaceVariant,
                                         modifier = Modifier.weight(1f)
@@ -360,7 +377,7 @@ fun MeScreen(
                     items(studentPosts, key = { it.id }) { post ->
                         PostCard(
                             post = post,
-                            voted = post.id in state.votedPostIds,
+                            voted = state.isPostVoted(post),
                             onVote = { viewModel.toggleVote(post.id) },
                             onOpen = { onOpenPost(post.id) },
                             onProfile = {},
@@ -416,6 +433,9 @@ fun MeScreen(
                                 }
                             }
 
+                            Text("What are you looking for?", style = MaterialTheme.typography.labelLarge, color = scheme.onSurface)
+                            OutlinedTextField(value = lookingForDraft, onValueChange = { lookingForDraft = it.take(160) }, singleLine = true, shape = RoundedCornerShape(20.dp), colors = fieldColors, modifier = Modifier.fillMaxWidth())
+
                             Text("Bio", style = MaterialTheme.typography.labelLarge, color = scheme.onSurface)
                             OutlinedTextField(value = bioDraft, onValueChange = { bioDraft = it.take(240) }, minLines = 3, shape = RoundedCornerShape(20.dp), colors = fieldColors, modifier = Modifier.fillMaxWidth())
 
@@ -456,6 +476,7 @@ fun MeScreen(
                                             major = majorDraft,
                                             year = yearDraft,
                                             bio = bioDraft,
+                                            lookingFor = lookingForDraft,
                                             handle = handleDraft,
                                             avatarTone = toneDraft,
                                             interests = interestsDraft.toList()
@@ -473,10 +494,10 @@ fun MeScreen(
                     GlassCard(modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp)) {
                         Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
                             SectionHeading(title = "Privacy, plainly", detail = "How Vibe handles identity, media, and moderation")
-                            SafetyFact("Campus email gate", "Target community uses verified @coet.in / .edu addresses. Your email is never shown in discovery or feeds.")
-                            SafetyFact("Masked is not zero-knowledge", "Anonymous posts hide your identity in the UI; in production, an audit-logged admin flow can inspect abuse reports.")
-                            SafetyFact("Progressive 3-stage reveal", "Chats start masked. Stage 2 unlocks after >=5 messages & 0.40 balance with mutual consent; Stage 3 after 20+ messages or mutual opt-in.")
-                            SafetyFact("Media caps & Telegram notice", "In production, photos (10 MB) and videos (20 MB) are proxied through a private Telegram bot channel and are not end-to-end encrypted.")
+                            SafetyFact("Campus email gate", "Communities require a .edu, .ac.in, or @coet.in campus domain. Your email is strictly private in your account document.")
+                            SafetyFact("Zero-PII discovery", "Discover cards show only your pseudonym, major, year, looking-for, and shared interests until you connect.")
+                            SafetyFact("Progressive 3-stage reveal", "Chats start masked. Stage 2 unlocks after >=5 balanced messages with mutual opt-in; Stage 3 after 20+ messages or mutual opt-in.")
+                            SafetyFact("Photo Picker & 10 MB cap", "Photos use Android's zero-permission Photo Picker with a 10 MB cap; Vibes auto-expire after 1–24 hours.")
                             SafetyFact("3-report auto-hide", "Three distinct authenticated student reports reversibly hide an item into the moderation queue rather than auto-banning.")
                         }
                     }

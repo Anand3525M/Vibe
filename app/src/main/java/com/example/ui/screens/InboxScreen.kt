@@ -45,10 +45,11 @@ import com.example.ui.components.VibeAvatar
 import com.example.ui.components.VibeChip
 import com.example.ui.components.VibeIconButton
 
-fun Conversation.visibleDisplayName(): String {
+fun Conversation.visibleDisplayName(currentUserId: String): String {
+    val fullName = counterpartFullName(currentUserId)
     return when {
-        stage == RevealStage.STAGE_3_UNVEILED -> name
-        stage == RevealStage.STAGE_2_PARTIAL && !anonymous -> name.split(" ").firstOrNull() ?: alias
+        stage == RevealStage.STAGE_3_UNVEILED -> fullName
+        stage == RevealStage.STAGE_2_PARTIAL && !anonymous -> fullName.split(" ").firstOrNull() ?: alias
         else -> alias
     }
 }
@@ -225,7 +226,11 @@ fun InboxScreen(
                 items(activeList, key = { it.id }) { conversation ->
                     ConversationRowCard(
                         conversation = conversation,
-                        onClick = { onOpenConversation(conversation.id) }
+                        currentUserId = state.currentUserId,
+                        onClick = {
+                            viewModel.markConversationRead(conversation.id)
+                            onOpenConversation(conversation.id)
+                        }
                     )
                 }
             }
@@ -236,11 +241,13 @@ fun InboxScreen(
 @Composable
 private fun ConversationRowCard(
     conversation: Conversation,
+    currentUserId: String,
     onClick: () -> Unit,
 ) {
     val scheme = MaterialTheme.colorScheme
     val masked = conversation.stage == RevealStage.STAGE_1_MASKED
-    val title = conversation.visibleDisplayName()
+    val title = conversation.visibleDisplayName(currentUserId)
+    val isUnread = conversation.isUnreadFor(currentUserId)
 
     GlassCard(
         modifier = Modifier
@@ -258,7 +265,7 @@ private fun ConversationRowCard(
                 initials = if (masked) "?" else conversation.initials,
                 size = 50.dp,
                 masked = masked,
-                online = conversation.unread && conversation.accepted,
+                online = isUnread && conversation.accepted,
                 toneKey = conversation.avatarTone
             )
             Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
@@ -312,7 +319,7 @@ private fun ConversationRowCard(
                     color = scheme.primary
                 )
             }
-            if (conversation.unread) {
+            if (isUnread) {
                 Box(
                     modifier = Modifier
                         .size(10.dp)

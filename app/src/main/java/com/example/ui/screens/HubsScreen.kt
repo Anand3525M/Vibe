@@ -87,9 +87,9 @@ fun HubsScreen(
     onOpenHub: (String) -> Unit,
 ) {
     val scheme = MaterialTheme.colorScheme
-    val filteredHubs = remember(state.hubCategory, state.hubSearch) {
+    val filteredHubs = remember(state.hubs, state.hubCategory, state.hubSearch) {
         val q = state.hubSearch.trim()
-        SeedData.HUBS.filter { hub ->
+        state.hubs.filter { hub ->
             val catMatch = state.hubCategory == "All" || hub.category.equals(state.hubCategory, ignoreCase = true)
             val queryMatch = q.isBlank() ||
                 hub.name.contains(q, ignoreCase = true) ||
@@ -112,7 +112,15 @@ fun HubsScreen(
                     title = stringResource(R.string.hubs_title),
                     eyebrow = stringResource(R.string.hubs_eyebrow),
                     subtitle = stringResource(R.string.hubs_subtitle),
-                    onAbout = onOpenAbout
+                    onAbout = onOpenAbout,
+                    action = {
+                        VibeChip(
+                            label = "New Hub",
+                            icon = Icons.Rounded.Add,
+                            onClick = { viewModel.setHubComposerOpen(true) },
+                            modifier = Modifier.testTag("new_hub_button")
+                        )
+                    }
                 )
             }
 
@@ -200,7 +208,7 @@ fun HubsScreen(
                 }
             } else {
                 items(filteredHubs, key = { it.id }) { hub ->
-                    val joined = hub.id in state.joinedHubIds
+                    val joined = (state.currentUserId in hub.memberUids) || (hub.id in state.joinedHubIds)
                     HubCard(
                         hub = hub,
                         joined = joined,
@@ -411,7 +419,7 @@ private fun HubCard(
                         modifier = Modifier.size(16.dp)
                     )
                     Text(
-                        text = "${hub.members + if (joined) 1 else 0} members",
+                        text = "${hub.members} members",
                         style = MaterialTheme.typography.labelMedium,
                         color = scheme.onSurfaceVariant
                     )

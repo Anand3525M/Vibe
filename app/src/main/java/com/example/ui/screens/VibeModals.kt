@@ -489,4 +489,117 @@ fun VibeModals(
             }
         }
     }
+
+    if (state.hubComposerOpen) {
+        val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+        var hubName by remember { mutableStateOf("") }
+        var hubCategory by remember { mutableStateOf("Tech") }
+        var hubDescription by remember { mutableStateOf("") }
+        var hubEvent by remember { mutableStateOf("") }
+        var hubEventTime by remember { mutableStateOf("Thu, 6:30 PM") }
+        val categories = remember { SeedData.HUB_CATEGORIES.filter { it != "All" } }
+
+        ModalBottomSheet(
+            onDismissRequest = { viewModel.setHubComposerOpen(false) },
+            sheetState = sheetState,
+            containerColor = scheme.surfaceContainer
+        ) {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .verticalScroll(rememberScrollState())
+                    .padding(horizontal = 20.dp, vertical = 8.dp),
+                verticalArrangement = Arrangement.spacedBy(12.dp)
+            ) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween
+                ) {
+                    Column {
+                        Eyebrow("LIVE CAMPUS CORNER")
+                        Text("Create a Hub", style = MaterialTheme.typography.headlineSmall, color = scheme.onSurface)
+                    }
+                    VibeIconButton(
+                        icon = Icons.Outlined.Close,
+                        contentDescription = "Close Hub composer",
+                        onClick = { viewModel.setHubComposerOpen(false) }
+                    )
+                }
+
+                OutlinedTextField(
+                    value = hubName,
+                    onValueChange = { hubName = it.take(80) },
+                    placeholder = { Text("Hub name (e.g. Robotics Guild)") },
+                    singleLine = true,
+                    shape = RoundedCornerShape(20.dp),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("hub_name_input")
+                )
+
+                Text("Category", style = MaterialTheme.typography.labelLarge, color = scheme.onSurface)
+                FlowRow(
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    categories.forEach { cat ->
+                        VibeChip(
+                            label = cat,
+                            selected = hubCategory == cat,
+                            onClick = { hubCategory = cat }
+                        )
+                    }
+                }
+
+                OutlinedTextField(
+                    value = hubDescription,
+                    onValueChange = { hubDescription = it.take(260) },
+                    placeholder = { Text("What brings people to this corner?") },
+                    minLines = 2,
+                    maxLines = 4,
+                    shape = RoundedCornerShape(20.dp),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("hub_description_input")
+                )
+
+                OutlinedTextField(
+                    value = hubEvent,
+                    onValueChange = { hubEvent = it.take(120) },
+                    placeholder = { Text("Pinned meetup or kickoff (optional)") },
+                    singleLine = true,
+                    shape = RoundedCornerShape(20.dp),
+                    modifier = Modifier.fillMaxWidth()
+                )
+
+                OutlinedTextField(
+                    value = hubEventTime,
+                    onValueChange = { hubEventTime = it.take(50) },
+                    placeholder = { Text("When (e.g. Thu, 6:30 PM)") },
+                    singleLine = true,
+                    shape = RoundedCornerShape(20.dp),
+                    modifier = Modifier.fillMaxWidth()
+                )
+
+                VibeButton(
+                    label = "Launch Hub",
+                    enabled = hubName.trim().isNotEmpty(),
+                    onClick = {
+                        viewModel.createHub(
+                            name = hubName,
+                            category = hubCategory,
+                            description = hubDescription,
+                            pinnedEvent = hubEvent,
+                            eventTime = hubEventTime,
+                        )
+                    },
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(bottom = 24.dp)
+                        .testTag("create_hub_submit_button")
+                )
+            }
+        }
+    }
 }
