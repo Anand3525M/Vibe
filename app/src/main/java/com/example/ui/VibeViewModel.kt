@@ -884,7 +884,7 @@ class VibeViewModel(
         }
     }
 
-    fun verifyDemoCampus() {
+    fun verifyCampusEmailBadge() {
         val email = transient.value.onboardingEmail.trim()
         val valid = ContentSafetyGuard.isValidAcademicEmail(email, uiState.value.allCampuses)
         if (!valid) {

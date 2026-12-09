@@ -207,7 +207,7 @@ fun OnboardingScreen(
                         googleMatched = state.googleEmailMatchedCampus,
                         fieldColors = fieldColors,
                         onEmailChange = { viewModel.setOnboardingEmail(it) },
-                        onVerify = { viewModel.verifyDemoCampus() }
+                        onVerify = { viewModel.verifyCampusEmailBadge() }
                     )
                     2 -> PersonaStudioSlide(
                         initials = initials,
