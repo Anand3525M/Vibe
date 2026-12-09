@@ -253,6 +253,8 @@ fun VibeAppRoot(
     val shouldSecureScreen = when {
         topRoute is AppRoute.ConversationDetail ->
             state.conversations.firstOrNull { it.id == topRoute.conversationId }?.requiresScreenshotProtection == true
+        topRoute is AppRoute.PostDetail ->
+            state.posts.firstOrNull { it.id == topRoute.postId }?.isAfterDark == true
         topRoute == null && activeTab == MainTab.Pulse &&
             state.feedFilter.contains("After-Dark", ignoreCase = true) -> true
         else -> false

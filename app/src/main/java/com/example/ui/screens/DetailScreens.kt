@@ -284,7 +284,6 @@ fun PostDetailScreen(
                                 sensitivity = effectiveSensitivity,
                                 shouldBlur = state.shouldShowBlurred(post),
                                 onReveal = { viewModel.revealPostForSession(post.id) },
-                                onOpen = {}
                             ) {
                                 Text(text = post.body, style = MaterialTheme.typography.bodyLarge, color = scheme.onSurface)
                                 CampusPostMedia(

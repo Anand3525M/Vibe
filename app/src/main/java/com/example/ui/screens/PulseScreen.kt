@@ -730,16 +730,22 @@ fun SensitivityOverlayBox(
     sensitivity: SensitivityLevel,
     shouldBlur: Boolean,
     onReveal: () -> Unit,
-    onOpen: () -> Unit,
+    onOpen: (() -> Unit)? = null,
     content: @Composable () -> Unit,
 ) {
     val scheme = MaterialTheme.colorScheme
     if (!shouldBlur) {
+        val clickModifier = if (onOpen != null) {
+            Modifier
+                .clip(RoundedCornerShape(16.dp))
+                .clickable(onClick = onOpen)
+        } else {
+            Modifier
+        }
         Column(
             modifier = Modifier
                 .fillMaxWidth()
-                .clip(RoundedCornerShape(16.dp))
-                .clickable(onClick = onOpen),
+                .then(clickModifier),
             verticalArrangement = Arrangement.spacedBy(12.dp)
         ) {
             content()

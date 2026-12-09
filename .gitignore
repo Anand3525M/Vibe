@@ -6,9 +6,6 @@
 .aistudio/
 build/
 app/build/
-*.apk
-*.aab
-*.ap_
 node_modules/
 package-lock.json
 .idea/
