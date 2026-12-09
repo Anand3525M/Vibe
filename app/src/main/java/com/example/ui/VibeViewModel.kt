@@ -614,7 +614,7 @@ class VibeViewModel(
         val persisted = (workspaceState as? UiState.Success)?.data
         val profiles = (campus.profiles as? UiState.Success)?.data ?: emptyList()
         val posts = (campus.posts as? UiState.Success)?.data ?: emptyList()
-        val vibes = (campus.vibes as? UiState.Success)?.data ?: emptyList()
+        val vibes = (campus.vibes as? UiState.Success)?.data?.filter { !it.isExpired } ?: emptyList()
         val hubs = (campus.hubs as? UiState.Success)?.data ?: emptyList()
         val reports = (campus.reports as? UiState.Success)?.data ?: emptyList()
         val conversations = (personal.conversations as? UiState.Success)?.data ?: emptyList()
@@ -1816,13 +1816,15 @@ class VibeViewModel(
                     "unreadByUids" to emptyList<String>(),
                 )
             )
+            val isInitiator = convo.initiatorId == currentUserId
+            val successMsg = if (isInitiator) "Request withdrawn." else "Request declined and hidden."
             repository.addBlock(
                 currentUserId,
                 BlockedItem(id = convo.id, userId = currentUserId, kind = "thread", label = convo.alias.take(120))
             ).onSuccess {
-                notify("Request declined and hidden.")
+                notify(successMsg)
             }.onFailure {
-                notify(it.localizedMessage ?: "Could not decline request.")
+                notify(it.localizedMessage ?: if (isInitiator) "Could not withdraw request." else "Could not decline request.")
             }
         }
     }
