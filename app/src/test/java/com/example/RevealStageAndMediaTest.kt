@@ -94,7 +94,7 @@ class RevealStageAndMediaTest {
     @Test
     fun `normalizeProxyUrl handles plain URLs, markdown brackets, quotes, and endpoint suffixes`() {
         val repo = TelegramStorageRepository()
-        val expected = "https://vibe-media-proxy.anand-tr-2005.workers.dev"
+        val expected = "https://example-media-proxy.workers.dev"
 
         assertEquals(expected, repo.normalizeProxyUrl(expected))
         assertEquals(expected, repo.normalizeProxyUrl("$expected/"))

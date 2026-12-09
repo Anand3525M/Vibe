@@ -1,8 +1,17 @@
 *-debug.log
 .env
 .gradle/
+.kotlin/
+.build-outputs/
+.aistudio/
 build/
 app/build/
+*.apk
+*.aab
+*.ap_
+node_modules/
+package-lock.json
 .idea/
 local.properties
 *.iml
+.DS_Store
