@@ -49,8 +49,10 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextFieldColors
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -300,30 +302,51 @@ private fun CampusSlide(
     onSelectCampus: (String) -> Unit,
 ) {
     val scheme = MaterialTheme.colorScheme
+    var searchQuery by remember { mutableStateOf("") }
+    val filteredCampuses = remember(searchQuery) {
+        if (searchQuery.isBlank()) SeedData.CAMPUSES
+        else SeedData.CAMPUSES.filter {
+            it.name.contains(searchQuery, ignoreCase = true) ||
+            it.location.contains(searchQuery, ignoreCase = true) ||
+            it.domain.contains(searchQuery, ignoreCase = true)
+        }
+    }
+
     Column(
         modifier = Modifier.fillMaxSize(),
         verticalArrangement = Arrangement.spacedBy(12.dp)
     ) {
         Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-            Eyebrow("SLIDE 1 · YOUR CAMPUS")
+            Eyebrow("SLIDE 1 · PAN-INDIA CAMPUS DIRECTORY")
             Text(
-                text = "Pick your campus space.",
+                text = "Pick your college or university.",
                 style = MaterialTheme.typography.headlineSmall,
                 color = scheme.onSurface
             )
             Text(
-                text = "Your Pulse feed, Hubs, and Discover cards sync live with students here.",
+                text = "Search across 500+ Indian institutions (IITs, NITs, IIMs, DU, BITS, State & Central universities).",
                 style = MaterialTheme.typography.bodyMedium,
                 color = scheme.onSurfaceVariant
             )
         }
+
+        OutlinedTextField(
+            value = searchQuery,
+            onValueChange = { searchQuery = it },
+            placeholder = { Text("Search college name, city, state...") },
+            singleLine = true,
+            modifier = Modifier
+                .fillMaxWidth()
+                .testTag("campus_search_input"),
+            shape = RoundedCornerShape(14.dp),
+        )
 
         LazyColumn(
             modifier = Modifier.weight(1f),
             verticalArrangement = Arrangement.spacedBy(8.dp),
             contentPadding = PaddingValues(bottom = 8.dp)
         ) {
-            items(SeedData.CAMPUSES, key = { it.id }) { campus ->
+            items(filteredCampuses, key = { it.id }) { campus ->
                 val selected = campus.id == selectedCampusId
                 Surface(
                     shape = RoundedCornerShape(18.dp),

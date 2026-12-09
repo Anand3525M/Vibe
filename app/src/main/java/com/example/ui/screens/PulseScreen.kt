@@ -106,6 +106,18 @@ fun PulseScreen(
     val filteredPosts = remember(state.visiblePosts, state.feedFilter) {
         when (state.feedFilter) {
             "For you" -> state.visiblePosts
+            "After-Dark 🌙" -> state.visiblePosts.filter {
+                it.tag.contains("dark", ignoreCase = true) ||
+                it.tag.contains("confess", ignoreCase = true) ||
+                it.tag.contains("nsfw", ignoreCase = true) ||
+                it.anonymous
+            }
+            "Blind match 💌" -> state.visiblePosts.filter {
+                it.tag.contains("blind", ignoreCase = true) ||
+                it.tag.contains("match", ignoreCase = true) ||
+                it.tag.contains("crush", ignoreCase = true) ||
+                it.tag.contains("dating", ignoreCase = true)
+            }
             "Confessions" -> state.visiblePosts.filter { it.tag.contains("confess", ignoreCase = true) || it.anonymous }
             "Meetups" -> state.visiblePosts.filter {
                 it.media != null || it.hasAttachableMedia ||
