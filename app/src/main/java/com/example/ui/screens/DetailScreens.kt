@@ -1,6 +1,7 @@
 package com.example.ui.screens
 
 import androidx.activity.compose.BackHandler
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -30,8 +31,11 @@ import androidx.compose.material.icons.outlined.ChatBubbleOutline
 import androidx.compose.material.icons.outlined.Close
 import androidx.compose.material.icons.outlined.FavoriteBorder
 import androidx.compose.material.icons.outlined.Flag
+import androidx.compose.material.icons.outlined.Info
 import androidx.compose.material.icons.outlined.Link
 import androidx.compose.material.icons.outlined.MoreHoriz
+import androidx.compose.material.icons.outlined.Shield
+import androidx.compose.material.icons.outlined.ThumbUp
 import androidx.compose.material.icons.outlined.Visibility
 import androidx.compose.material.icons.outlined.VisibilityOff
 import androidx.compose.material.icons.rounded.Add
@@ -39,12 +43,15 @@ import androidx.compose.material.icons.rounded.ArrowUpward
 import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.Favorite
 import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.OutlinedTextFieldDefaults
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -56,6 +63,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import com.example.data.ContentSafetyGuard
 import com.example.data.PostComment
 import com.example.data.RevealStage
 import com.example.data.SeedData
@@ -117,6 +125,22 @@ private fun DetailHeader(
     }
 }
 
+private fun buildCommentTree(
+    legacyComments: List<PostComment>,
+    subComments: List<PostComment>,
+): List<PostComment> {
+    val merged = (legacyComments + subComments).distinctBy { it.id }
+    val repliesByParent = merged
+        .filter { !it.parentCommentId.isNullOrBlank() }
+        .groupBy { it.parentCommentId!! }
+    val rootIds = merged.filter { it.parentCommentId.isNullOrBlank() }.map { it.id }.toSet()
+    val roots = merged.filter { it.parentCommentId.isNullOrBlank() || it.parentCommentId !in rootIds }
+    return roots.map { root ->
+        val childReplies = (root.replies + repliesByParent[root.id].orEmpty()).distinctBy { it.id }
+        root.copy(replies = childReplies)
+    }
+}
+
 @Composable
 fun PostDetailScreen(
     postId: String,
@@ -126,19 +150,65 @@ fun PostDetailScreen(
     onOpenConversation: (String) -> Unit,
 ) {
     BackHandler(onBack = onBack)
+    DisposableEffect(postId) {
+        viewModel.setActivePostId(postId)
+        onDispose { viewModel.setActivePostId(null) }
+    }
+
     val post = state.posts.firstOrNull { it.id == postId }
     if (post == null) {
-        onBack()
+        Box(modifier = Modifier.fillMaxSize().navigationBarsPadding(), contentAlignment = Alignment.TopCenter) {
+            Column(modifier = Modifier.widthIn(max = 520.dp).fillMaxSize()) {
+                DetailHeader(title = "Conversation", onBack = onBack)
+                Box(modifier = Modifier.fillMaxSize().padding(20.dp), contentAlignment = Alignment.Center) {
+                    GlassCard(modifier = Modifier.fillMaxWidth()) {
+                        Column(
+                            horizontalAlignment = Alignment.CenterHorizontally,
+                            verticalArrangement = Arrangement.spacedBy(12.dp),
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            if (!state.ready) {
+                                CircularProgressIndicator()
+                                Text("Loading post…", style = MaterialTheme.typography.bodyMedium)
+                            } else {
+                                Text("This post is no longer available.", style = MaterialTheme.typography.titleMedium)
+                                VibeButton(label = "Go back", onClick = onBack, modifier = Modifier.fillMaxWidth())
+                            }
+                        }
+                    }
+                }
+            }
+        }
         return
     }
     val scheme = MaterialTheme.colorScheme
-    val vibeColors = LocalVibeColors.current
     val voted = state.isPostVoted(post)
-    val commentCount = remember(post.comments) { post.comments.sumOf { 1 + it.replies.size } }
+    val effectiveSensitivity = remember(post.sensitivityLevel, post.tag) {
+        ContentSafetyGuard.resolveSensitivity(post.sensitivity, post.tag)
+    }
+    val allComments = remember(post.comments, state.activePostComments) {
+        buildCommentTree(post.comments, state.activePostComments)
+    }
+    val visibleComments = remember(allComments, state.hiddenByReportsIds, state.blockedIds) {
+        allComments.filter {
+            !it.hiddenByModeration &&
+                it.id !in state.hiddenByReportsIds &&
+                it.authorId !in state.blockedIds
+        }
+    }
+    val hiddenComments = remember(allComments, state.hiddenByReportsIds) {
+        allComments.filter { it.hiddenByModeration || it.id in state.hiddenByReportsIds }
+    }
+    val commentCount = remember(allComments, post.commentCount) {
+        maxOf(post.resolvedCommentCount(state.activePostComments.size), allComments.sumOf { 1 + it.replies.size })
+    }
     var commentText by remember { mutableStateOf("") }
     var commentAnonymous by remember { mutableStateOf(false) }
     var replyTargetId by remember { mutableStateOf<String?>(null) }
-    val replyRoot = post.comments.firstOrNull { it.id == replyTargetId }
+    var contextNoteInput by remember { mutableStateOf("") }
+    var showNoteComposer by remember { mutableStateOf(false) }
+    var showHiddenReplies by remember { mutableStateOf(false) }
+    val replyRoot = allComments.firstOrNull { it.id == replyTargetId }
 
     val postTimeLabel = remember(post.id, post.createdAtMillis, post.time) { post.displayTimeLabel() }
 
@@ -208,13 +278,24 @@ fun PostDetailScreen(
                                     )
                                 }
                             }
-                            Text(text = post.body, style = MaterialTheme.typography.bodyLarge, color = scheme.onSurface)
-                            CampusPostMedia(
-                                post = post,
-                                mediaUrls = state.mediaUrls,
-                                onEnsureMediaUrl = { viewModel.ensureTelegramMediaUrl(it) },
-                                heightDp = 192
-                            )
+
+                            SensitivityOverlayBox(
+                                postId = post.id,
+                                sensitivity = effectiveSensitivity,
+                                shouldBlur = state.shouldShowBlurred(post),
+                                onReveal = { viewModel.revealPostForSession(post.id) },
+                                onOpen = {}
+                            ) {
+                                Text(text = post.body, style = MaterialTheme.typography.bodyLarge, color = scheme.onSurface)
+                                CampusPostMedia(
+                                    post = post,
+                                    mediaUrls = state.mediaUrls,
+                                    onEnsureMediaUrl = { viewModel.ensureTelegramMediaUrl(it) },
+                                    onRefreshMediaUrl = { viewModel.refreshTelegramMediaUrl(it) },
+                                    heightDp = 192
+                                )
+                            }
+
                             VibeChip(label = post.tag)
                             Row(
                                 modifier = Modifier
@@ -242,6 +323,103 @@ fun PostDetailScreen(
                     }
                 }
 
+                item(key = "peer_context_notes") {
+                    GlassCard(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 16.dp),
+                        contentPadding = PaddingValues(14.dp)
+                    ) {
+                        Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.SpaceBetween
+                            ) {
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                ) {
+                                    Icon(Icons.Outlined.Info, contentDescription = null, tint = scheme.primary, modifier = Modifier.size(18.dp))
+                                    Text("Campus Context Notes", style = MaterialTheme.typography.titleMedium, color = scheme.onSurface)
+                                }
+                                VibeChip(
+                                    label = if (showNoteComposer) "Cancel" else "Add note",
+                                    onClick = { showNoteComposer = !showNoteComposer }
+                                )
+                            }
+
+                            if (state.activePostContextNotes.isEmpty() && !showNoteComposer) {
+                                Text(
+                                    text = "Peers can add helpful campus fact-checks or trigger context without silencing the post.",
+                                    style = MaterialTheme.typography.labelMedium,
+                                    color = scheme.onSurfaceVariant
+                                )
+                            } else {
+                                state.activePostContextNotes.forEach { note ->
+                                    val helpful = state.currentUserId in note.helpfulUids
+                                    Surface(
+                                        shape = RoundedCornerShape(14.dp),
+                                        color = scheme.surfaceContainerLow,
+                                        border = BorderStroke(1.dp, scheme.outlineVariant),
+                                        modifier = Modifier.fillMaxWidth()
+                                    ) {
+                                        Column(
+                                            modifier = Modifier.padding(10.dp),
+                                            verticalArrangement = Arrangement.spacedBy(6.dp)
+                                        ) {
+                                            Text(note.authorLabel, style = MaterialTheme.typography.labelMedium, color = scheme.primary)
+                                            Text(note.body, style = MaterialTheme.typography.bodyMedium, color = scheme.onSurface)
+                                            Row(
+                                                modifier = Modifier
+                                                    .clip(RoundedCornerShape(999.dp))
+                                                    .clickable { viewModel.toggleContextNoteHelpful(post.id, note) }
+                                                    .padding(horizontal = 8.dp, vertical = 4.dp),
+                                                verticalAlignment = Alignment.CenterVertically,
+                                                horizontalArrangement = Arrangement.spacedBy(5.dp)
+                                            ) {
+                                                Icon(
+                                                    imageVector = Icons.Outlined.ThumbUp,
+                                                    contentDescription = "Mark note helpful",
+                                                    tint = if (helpful) scheme.primary else scheme.onSurfaceVariant,
+                                                    modifier = Modifier.size(14.dp)
+                                                )
+                                                Text(
+                                                    text = "Helpful (${note.helpfulUids.size})",
+                                                    style = MaterialTheme.typography.labelMedium,
+                                                    color = if (helpful) scheme.primary else scheme.onSurfaceVariant
+                                                )
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+
+                            if (showNoteComposer) {
+                                OutlinedTextField(
+                                    value = contextNoteInput,
+                                    onValueChange = { contextNoteInput = it.take(360) },
+                                    placeholder = { Text("Add neutral campus context (e.g. Verified SAC room change)") },
+                                    singleLine = true,
+                                    shape = RoundedCornerShape(16.dp),
+                                    modifier = Modifier.fillMaxWidth().testTag("context_note_input")
+                                )
+                                VibeButton(
+                                    label = "Publish context note",
+                                    enabled = contextNoteInput.trim().length >= 5,
+                                    onClick = {
+                                        if (viewModel.addContextNote(post.id, contextNoteInput)) {
+                                            contextNoteInput = ""
+                                            showNoteComposer = false
+                                        }
+                                    },
+                                    modifier = Modifier.fillMaxWidth().testTag("add_context_note_button")
+                                )
+                            }
+                        }
+                    }
+                }
+
                 item(key = "thread_heading") {
                     SectionHeading(
                         title = "The thread",
@@ -250,7 +428,7 @@ fun PostDetailScreen(
                     )
                 }
 
-                if (post.comments.isEmpty()) {
+                if (visibleComments.isEmpty() && hiddenComments.isEmpty()) {
                     item(key = "empty_thread") {
                         GlassCard(modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp)) {
                             Text(
@@ -261,7 +439,7 @@ fun PostDetailScreen(
                         }
                     }
                 } else {
-                    items(post.comments, key = { it.id }) { comment ->
+                    items(visibleComments, key = { it.id }) { comment ->
                         CommentRow(
                             comment = comment,
                             rootId = comment.id,
@@ -279,6 +457,40 @@ fun PostDetailScreen(
                                 viewModel.openSafety(SafetyTarget("comment", comment.id, name, comment.body))
                             }
                         )
+                    }
+
+                    if (hiddenComments.isNotEmpty()) {
+                        item(key = "hidden_replies_drawer") {
+                            Column(
+                                modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp),
+                                verticalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                VibeButton(
+                                    label = if (showHiddenReplies) "Hide flagged replies (${hiddenComments.size})" else "Show hidden replies (${hiddenComments.size})",
+                                    variant = VibeButtonVariant.Outline,
+                                    onClick = { showHiddenReplies = !showHiddenReplies },
+                                    modifier = Modifier.fillMaxWidth().testTag("toggle_hidden_replies_button")
+                                )
+                                if (showHiddenReplies) {
+                                    hiddenComments.forEach { hidden ->
+                                        CommentRow(
+                                            comment = hidden,
+                                            rootId = hidden.id,
+                                            post = post,
+                                            onReply = { replyTargetId = hidden.id },
+                                            onMessage = {
+                                                val chatId = viewModel.startCommentConversation(hidden, post)
+                                                if (chatId != null) onOpenConversation(chatId)
+                                            },
+                                            onReport = {
+                                                val name = if (hidden.anonymous) hidden.alias ?: "Masked student" else hidden.author
+                                                viewModel.openSafety(SafetyTarget("comment", hidden.id, name, hidden.body))
+                                            }
+                                        )
+                                    }
+                                }
+                            }
+                        }
                     }
                 }
             }
@@ -338,9 +550,10 @@ fun PostDetailScreen(
                         contentDescription = "Send comment",
                         accent = true,
                         onClick = {
-                            viewModel.addComment(post.id, commentText, commentAnonymous, replyTargetId)
-                            commentText = ""
-                            replyTargetId = null
+                            if (viewModel.addComment(post.id, commentText, commentAnonymous, replyTargetId)) {
+                                commentText = ""
+                                replyTargetId = null
+                            }
                         },
                         modifier = Modifier.testTag("send_comment_button")
                     )
@@ -444,7 +657,28 @@ fun HubDetailScreen(
     BackHandler(onBack = onBack)
     val hub = state.hubs.firstOrNull { it.id == hubId } ?: SeedData.HUBS.firstOrNull { it.id == hubId }
     if (hub == null) {
-        onBack()
+        Box(modifier = Modifier.fillMaxSize().navigationBarsPadding(), contentAlignment = Alignment.TopCenter) {
+            Column(modifier = Modifier.widthIn(max = 520.dp).fillMaxSize()) {
+                DetailHeader(title = "Campus Hub", onBack = onBack)
+                Box(modifier = Modifier.fillMaxSize().padding(20.dp), contentAlignment = Alignment.Center) {
+                    GlassCard(modifier = Modifier.fillMaxWidth()) {
+                        Column(
+                            horizontalAlignment = Alignment.CenterHorizontally,
+                            verticalArrangement = Arrangement.spacedBy(12.dp),
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            if (!state.ready) {
+                                CircularProgressIndicator()
+                                Text("Loading hub…", style = MaterialTheme.typography.bodyMedium)
+                            } else {
+                                Text("This hub is not available right now.", style = MaterialTheme.typography.titleMedium)
+                                VibeButton(label = "Go back", onClick = onBack, modifier = Modifier.fillMaxWidth())
+                            }
+                        }
+                    }
+                }
+            }
+        }
         return
     }
     val scheme = MaterialTheme.colorScheme
@@ -519,18 +753,10 @@ fun HubDetailScreen(
                                 modifier = Modifier.fillMaxWidth()
                             )
                             VibeButton(
-                                label = "Start a hub hello",
+                                label = "Message a peer about this hub",
                                 icon = Icons.Outlined.ChatBubbleOutline,
                                 variant = VibeButtonVariant.Outline,
-                                onClick = {
-                                    val chatId = viewModel.startOrOpenConversation(
-                                        context = "From ${hub.name}: ${hub.pinnedEvent}",
-                                        anonymous = true,
-                                        alias = "${hub.category} Neighbor",
-                                        accepted = false
-                                    )
-                                    if (chatId != null) onOpenConversation(chatId)
-                                },
+                                onClick = { viewModel.setInboxPickerOpen(true) },
                                 modifier = Modifier.fillMaxWidth()
                             )
                         }
@@ -560,8 +786,9 @@ fun HubDetailScreen(
                                 label = "Post to hub",
                                 enabled = quickPostText.trim().isNotEmpty(),
                                 onClick = {
-                                    viewModel.publishPost(body = quickPostText, tag = hub.category, anonymous = false, hubId = hub.id)
-                                    quickPostText = ""
+                                    if (viewModel.publishPost(body = quickPostText, tag = hub.category, anonymous = false, hubId = hub.id)) {
+                                        quickPostText = ""
+                                    }
                                 },
                                 modifier = Modifier.fillMaxWidth()
                             )
@@ -588,11 +815,21 @@ fun HubDetailScreen(
                         PostCard(
                             post = post,
                             voted = state.isPostVoted(post),
+                            shouldBlur = state.shouldShowBlurred(post),
                             mediaUrls = state.mediaUrls,
                             onEnsureMediaUrl = { viewModel.ensureTelegramMediaUrl(it) },
+                            onRefreshMediaUrl = { viewModel.refreshTelegramMediaUrl(it) },
+                            onReveal = { viewModel.revealPostForSession(post.id) },
+                            onHideSensitive = { viewModel.hidePostForSession(post.id) },
                             onVote = { viewModel.toggleVote(post.id) },
                             onOpen = { onOpenPost(post.id) },
-                            onProfile = { if (!post.anonymous) onOpenProfile(post.authorId) },
+                            onProfile = {
+                                if (post.anonymous) {
+                                    viewModel.notify("Masked identities stay separate from student profiles.")
+                                } else {
+                                    onOpenProfile(SeedData.resolveSeededAuthor(post)?.id ?: post.authorId)
+                                }
+                            },
                             onMessage = {
                                 val chatId = viewModel.startPostConversation(post)
                                 if (chatId != null) onOpenConversation(chatId)
@@ -623,19 +860,52 @@ fun ConversationScreen(
     onBack: () -> Unit,
 ) {
     BackHandler(onBack = onBack)
+    DisposableEffect(conversationId) {
+        viewModel.setActiveConversationId(conversationId)
+        onDispose { viewModel.setActiveConversationId(null) }
+    }
     val conversation = state.conversations.firstOrNull { it.id == conversationId }
     if (conversation == null) {
-        onBack()
+        Box(modifier = Modifier.fillMaxSize().navigationBarsPadding(), contentAlignment = Alignment.TopCenter) {
+            Column(modifier = Modifier.widthIn(max = 520.dp).fillMaxSize()) {
+                DetailHeader(title = "Conversation", onBack = onBack)
+                Box(modifier = Modifier.fillMaxSize().padding(20.dp), contentAlignment = Alignment.Center) {
+                    GlassCard(modifier = Modifier.fillMaxWidth()) {
+                        Column(
+                            horizontalAlignment = Alignment.CenterHorizontally,
+                            verticalArrangement = Arrangement.spacedBy(12.dp),
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            if (!state.ready) {
+                                CircularProgressIndicator()
+                                Text("Loading conversation…", style = MaterialTheme.typography.bodyMedium)
+                            } else {
+                                Text("Conversation unavailable.", style = MaterialTheme.typography.titleMedium)
+                                VibeButton(label = "Go back", onClick = onBack, modifier = Modifier.fillMaxWidth())
+                            }
+                        }
+                    }
+                }
+            }
+        }
         return
     }
     val scheme = MaterialTheme.colorScheme
     val vibeColors = LocalVibeColors.current
     val currentUid = state.currentUserId
     val blocked = state.isConversationBlocked(conversation)
-    val masked = conversation.stage == RevealStage.STAGE_1_MASKED
+    val allMessages = remember(conversation.messages, state.activeConversationMessages) {
+        (conversation.messages + state.activeConversationMessages)
+            .distinctBy { it.id }
+            .sortedBy { it.createdAtMillis }
+    }
+    val totalMsgs = conversation.effectiveTotalMessages(state.activeConversationMessages)
+    val balanceRatio = remember(allMessages, currentUid) {
+        conversation.balanceRatio(allMessages, currentUid)
+    }
     val title = conversation.visibleDisplayName(currentUid)
     val userOptedIn = conversation.hasUserOptedIn(currentUid)
-    val isOutgoingLiveRequest = !conversation.accepted && !conversation.seededPeer && conversation.initiatorId == currentUid
+    val isOutgoingRequest = !conversation.accepted && conversation.initiatorId == currentUid
     var messageInput by remember { mutableStateOf("") }
     var revealDialogOpen by remember { mutableStateOf(false) }
     var endDialogOpen by remember { mutableStateOf(false) }
@@ -729,18 +999,45 @@ fun ConversationScreen(
                         }
                     }
 
+                    if (conversation.requiresScreenshotProtection) {
+                        item(key = "screenshot_shield_pill") {
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .clip(RoundedCornerShape(14.dp))
+                                    .background(scheme.surfaceContainerHigh)
+                                    .border(1.dp, scheme.outlineVariant, RoundedCornerShape(14.dp))
+                                    .padding(horizontal = 12.dp, vertical = 8.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Outlined.Shield,
+                                    contentDescription = "Screenshot protection active",
+                                    tint = scheme.primary,
+                                    modifier = Modifier.size(16.dp)
+                                )
+                                Text(
+                                    text = "Screenshot protection active for masked & After-Dark chats.",
+                                    style = MaterialTheme.typography.labelMedium,
+                                    color = scheme.onSurfaceVariant
+                                )
+                            }
+                        }
+                    }
+
                     if (!conversation.accepted) {
                         item(key = "request_card") {
                             GlassCard(modifier = Modifier.fillMaxWidth()) {
                                 Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                                    Eyebrow(if (isOutgoingLiveRequest) "OUTGOING REQUEST" else "MESSAGE REQUEST")
+                                    Eyebrow(if (isOutgoingRequest) "OUTGOING REQUEST" else "MESSAGE REQUEST")
                                     Text(
-                                        text = if (isOutgoingLiveRequest) "Waiting for ${conversation.alias} to accept." else "A hello with a little context.",
+                                        text = if (isOutgoingRequest) "Waiting for ${conversation.alias} to accept." else "A hello with a little context.",
                                         style = MaterialTheme.typography.titleLarge,
                                         color = scheme.onSurface
                                     )
                                     Text(
-                                        text = if (isOutgoingLiveRequest) {
+                                        text = if (isOutgoingRequest) {
                                             "Your request is live. Once they accept, you can chat while masked until mutual opt-in."
                                         } else {
                                             "Accept to open this conversation. Messaging starts masked until both people consent."
@@ -748,7 +1045,15 @@ fun ConversationScreen(
                                         style = MaterialTheme.typography.bodyMedium,
                                         color = scheme.onSurfaceVariant
                                     )
-                                    if (isOutgoingLiveRequest) {
+                                    if (isOutgoingRequest) {
+                                        if (conversation.seededPeer) {
+                                            VibeButton(
+                                                label = "Simulate peer accept",
+                                                icon = Icons.Rounded.Check,
+                                                onClick = { viewModel.acceptRequest(conversation.id) },
+                                                modifier = Modifier.fillMaxWidth().testTag("simulate_peer_accept_button")
+                                            )
+                                        }
                                         VibeButton(
                                             label = "Withdraw request",
                                             variant = VibeButtonVariant.Outline,
@@ -756,7 +1061,7 @@ fun ConversationScreen(
                                                 viewModel.declineRequest(conversation.id)
                                                 onBack()
                                             },
-                                            modifier = Modifier.fillMaxWidth()
+                                            modifier = Modifier.fillMaxWidth().testTag("withdraw_request_button")
                                         )
                                     } else {
                                         Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
@@ -785,18 +1090,18 @@ fun ConversationScreen(
                             GlassCard(modifier = Modifier.fillMaxWidth()) {
                                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                                     Eyebrow(conversation.stage.label)
-                                    val ratioText = String.format(Locale.US, "%.2f", conversation.balanceRatioFor(currentUid))
+                                    val ratioText = String.format(Locale.US, "%.2f", balanceRatio)
                                     Text(
                                         text = when (conversation.stage) {
-                                            RevealStage.STAGE_1_MASKED -> "Stage 1: identity masked. Reach 5+ messages (balance >= 0.40) and mutual opt-in for Stage 2."
-                                            RevealStage.STAGE_2_PARTIAL -> "Stage 2: limited profile (first name visible). Mutual opt-in or 20+ messages unlocks Stage 3."
+                                            RevealStage.STAGE_1_MASKED -> "Stage 1: identity masked. Mutual consent from both students is required for every reveal stage (no automatic message-count reveal)."
+                                            RevealStage.STAGE_2_PARTIAL -> "Stage 2: partial preview unlocked. Both students must opt in for Stage 3 full reveal."
                                             RevealStage.STAGE_3_UNVEILED -> "Stage 3: full profile unveiled. Email & student ID remain hidden."
                                         },
                                         style = MaterialTheme.typography.bodyMedium,
                                         color = scheme.onSurfaceVariant
                                     )
                                     Text(
-                                        text = "Exchanged: ${conversation.totalMessages} msgs · balance ratio $ratioText",
+                                        text = "Exchanged: $totalMsgs msgs · balance ratio $ratioText",
                                         style = MaterialTheme.typography.labelMedium,
                                         color = scheme.primary
                                     )
@@ -828,14 +1133,14 @@ fun ConversationScreen(
                         }
                     }
 
-                    if (conversation.messages.isEmpty() && conversation.accepted) {
+                    if (allMessages.isEmpty() && conversation.accepted) {
                         item(key = "empty_chat") {
                             GlassCard(modifier = Modifier.fillMaxWidth()) {
                                 Text("Start with the reason you both showed up.", style = MaterialTheme.typography.bodyMedium, color = scheme.onSurfaceVariant)
                             }
                         }
                     } else {
-                        items(conversation.messages, key = { it.id }) { msg ->
+                        items(allMessages, key = { it.id }) { msg ->
                             val isMeetup = msg.kind == "meetup_ping"
                             val isMine = msg.isFromUser(currentUid)
                             Row(
@@ -869,7 +1174,7 @@ fun ConversationScreen(
                                     verticalArrangement = Arrangement.spacedBy(4.dp)
                                 ) {
                                     Text(
-                                        text = msg.text,
+                                        text = msg.displayBody,
                                         style = MaterialTheme.typography.bodyLarge,
                                         color = if (isMine) scheme.onPrimaryContainer else scheme.onSurface
                                     )
@@ -945,8 +1250,9 @@ fun ConversationScreen(
                                 contentDescription = "Send message",
                                 accent = true,
                                 onClick = {
-                                    viewModel.sendMessage(conversation.id, messageInput)
-                                    messageInput = ""
+                                    if (viewModel.sendMessage(conversation.id, messageInput)) {
+                                        messageInput = ""
+                                    }
                                 },
                                 modifier = Modifier.testTag("send_message_button")
                             )
@@ -1014,7 +1320,7 @@ fun ConversationScreen(
             title = { Text("End this conversation?") },
             text = {
                 Text(
-                    if (conversation.messages.size < 3)
+                    if (totalMsgs < 3)
                         "Closing before 3 exchanged messages logs an early-close note locally. It does not ban an account."
                     else
                         "This closes and hides the thread from your Inbox."

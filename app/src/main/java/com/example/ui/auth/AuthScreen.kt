@@ -547,8 +547,8 @@ fun AuthScreen(
                     verticalArrangement = Arrangement.spacedBy(6.dp),
                     modifier = Modifier.fillMaxWidth()
                 ) {
-                    TrustPill(icon = Icons.Outlined.School, label = ".edu · .ac.in · @coet.in")
-                    TrustPill(icon = Icons.Outlined.Shield, label = "Email stays private")
+                    TrustPill(icon = Icons.Outlined.School, label = "1,000+ Indian campuses")
+                    TrustPill(icon = Icons.Outlined.Shield, label = "Instant City Cluster")
                 }
             }
         }
@@ -697,7 +697,7 @@ private fun AuthPulseSlide() {
                         }
                     }
                     Text(
-                        text = "9 verified campuses synced live",
+                        text = "1,000+ Indian campuses synced",
                         style = MaterialTheme.typography.labelMedium,
                         color = scheme.primary
                     )
@@ -723,15 +723,15 @@ private fun AuthMediaSlide() {
             horizontalAlignment = Alignment.CenterHorizontally,
             verticalArrangement = Arrangement.spacedBy(10.dp)
         ) {
-            Eyebrow("TELEGRAM MEDIA + HUBS")
+            Eyebrow("CAMPUS MEDIA + HUBS")
             Text(
-                text = "Share photos, clips\n& campus Hubs.",
+                text = "Share photos, clips\n& After-Dark safely.",
                 style = MaterialTheme.typography.displaySmall,
                 color = scheme.onSurface,
                 textAlign = TextAlign.Center
             )
             Text(
-                text = "Zero-cost media sharing via Telegram Bot channel + custom campus Hubs.",
+                text = "Compressed photo & video sharing, smart blur filters, and verified campus Hubs.",
                 style = MaterialTheme.typography.bodyMedium,
                 color = scheme.onSurfaceVariant,
                 textAlign = TextAlign.Center
@@ -828,7 +828,7 @@ private fun AuthMediaSlide() {
                     text = if (selectedMode == 0) {
                         "Pick photos safely with Android Photo Picker — zero broad storage permissions."
                     } else {
-                        "Short campus reels stream on demand directly from your Telegram channel."
+                        "Short compressed campus clips stream smoothly with tap-to-reveal sensitivity blur."
                     },
                     style = MaterialTheme.typography.bodyMedium,
                     color = scheme.onSurfaceVariant
@@ -845,9 +845,9 @@ private fun AuthConsentSlide() {
     var stageIdx by remember { mutableIntStateOf(0) }
     val stages = remember {
         listOf(
-            Triple("Stage 1 · Masked", "Quiet Comet · Computer Science", "Start every hello behind a playful alias. No name or email leaks."),
-            Triple("Stage 2 · Partial", "Maya · Computer Science", "After >=5 balanced replies and mutual opt-in, first names appear."),
-            Triple("Stage 3 · Unveiled", "Maya Rivera (@maya.r)", "Both students opt in -> full campus card & meetup ping unlock.")
+            Triple("Stage 1 · Masked", "Quiet Comet · Computer Science", "Start every hello behind a playful alias with screenshot protection enabled."),
+            Triple("Stage 2 · Partial", "Aarav · Computer Science", "When either student opts in, first names can be previewed while staying screenshot-shielded."),
+            Triple("Stage 3 · Unveiled", "Aarav Sharma (@aarav.s)", "Mutual consent from both students is required to unveil full cards & meetup pings.")
         )
     }
     val currentStage = stages[stageIdx]

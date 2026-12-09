@@ -16,6 +16,10 @@ service cloud.firestore {
       return isSignedIn() && request.auth.uid == userId;
     }
 
+    function isAdmin() {
+      return isSignedIn() && request.auth.token.get('admin', false) == true;
+    }
+
     function incoming() {
       return request.resource.data;
     }
@@ -32,11 +36,19 @@ service cloud.firestore {
       return tone in ['violet', 'deep', 'slate'];
     }
 
+    function hasPrivatePost(uid, entityId) {
+      return exists(/databases/$(database)/documents/users/$(uid)/privatePosts/$(entityId));
+    }
+
+    function hasPrivatePostAfter(uid, entityId) {
+      return existsAfter(/databases/$(database)/documents/users/$(uid)/privatePosts/$(entityId));
+    }
+
     // --- Entity Validation Helpers ---
     function isValidPrivateProfileMap(p) {
       return p is map &&
              p.keys().hasAll(['id', 'name', 'pseudonym', 'initials', 'handle', 'year', 'major', 'bio', 'lookingFor', 'campus', 'campusId', 'email', 'avatarTone', 'interests', 'activity']) &&
-             p.keys().hasOnly(['id', 'name', 'pseudonym', 'initials', 'handle', 'year', 'major', 'bio', 'lookingFor', 'campus', 'campusId', 'email', 'avatarTone', 'interests', 'activity']) &&
+             p.keys().hasOnly(['id', 'name', 'pseudonym', 'initials', 'handle', 'year', 'major', 'bio', 'lookingFor', 'campus', 'campusId', 'cityCluster', 'intent', 'gender', 'lookingForGender', 'cityClusterVerified', 'email', 'avatarTone', 'interests', 'activity']) &&
              p.id is string && p.id.size() >= 1 && p.id.size() <= 128 &&
              p.name is string && p.name.size() >= 1 && p.name.size() <= 80 &&
              p.pseudonym is string && p.pseudonym.size() >= 1 && p.pseudonym.size() <= 60 &&
@@ -46,8 +58,13 @@ service cloud.firestore {
              p.major is string && p.major.size() >= 1 && p.major.size() <= 80 &&
              p.bio is string && p.bio.size() <= 300 &&
              p.lookingFor is string && p.lookingFor.size() <= 200 &&
-             p.campus is string && p.campus.size() >= 1 && p.campus.size() <= 120 &&
+             p.campus is string && p.campus.size() >= 1 && p.campus.size() <= 160 &&
              p.campusId is string && isValidId(p.campusId) &&
+             (!('cityCluster' in p) || (p.cityCluster is string && p.cityCluster.size() <= 80)) &&
+             (!('intent' in p) || (p.intent is string && p.intent.size() <= 80)) &&
+             (!('gender' in p) || (p.gender is string && p.gender.size() <= 40)) &&
+             (!('lookingForGender' in p) || (p.lookingForGender is string && p.lookingForGender.size() <= 40)) &&
+             (!('cityClusterVerified' in p) || p.cityClusterVerified is bool) &&
              p.email is string && p.email.size() <= 160 &&
              p.avatarTone is string && isValidTone(p.avatarTone) &&
              p.interests is list && p.interests.size() <= 20 && (p.interests.size() == 0 || p.interests[0] is string) &&
@@ -59,6 +76,12 @@ service cloud.firestore {
              data.campusId is string && isValidId(data.campusId) &&
              data.finishedOnboarding is bool &&
              data.campusVerified is bool &&
+             (!('cityClusterVerified' in data) || data.cityClusterVerified is bool) &&
+             (!('cityCluster' in data) || (data.cityCluster is string && data.cityCluster.size() <= 80)) &&
+             (!('showSensitiveMedia' in data) || data.showSensitiveMedia is bool) &&
+             (!('age18Confirmed' in data) || data.age18Confirmed is bool) &&
+             (!('discreetNotifications' in data) || data.discreetNotifications is bool) &&
+             (!('notificationsEnabled' in data) || data.notificationsEnabled is bool) &&
              data.bannerDismissed is bool &&
              isValidPrivateProfileMap(data.profile) &&
              data.votedPostIds is list && data.votedPostIds.size() <= 500 && (data.votedPostIds.size() == 0 || data.votedPostIds[0] is string) &&
@@ -75,9 +98,32 @@ service cloud.firestore {
              data.updatedAt is timestamp && data.updatedAt <= request.time;
     }
 
+    function isValidPrivatePostRef(data, userId, postId) {
+      return data.userId is string && data.userId == userId &&
+             data.campusId is string && isValidId(data.campusId) &&
+             data.postId is string && data.postId == postId &&
+             (!('parentPostId' in data) || (data.parentPostId is string && isValidId(data.parentPostId))) &&
+             data.targetType is string && data.targetType in ['post', 'comment'] &&
+             data.createdAt is timestamp && data.createdAt <= request.time &&
+             data.updatedAt is timestamp && data.updatedAt <= request.time;
+    }
+
+    function isValidCustomCampus(data, campusId) {
+      return data.userId is string && data.userId.size() >= 1 && data.userId.size() <= 128 &&
+             data.id is string && data.id == campusId &&
+             data.name is string && data.name.size() >= 3 && data.name.size() <= 160 &&
+             data.shortName is string && data.shortName.size() >= 2 && data.shortName.size() <= 60 &&
+             data.location is string && data.location.size() >= 2 && data.location.size() <= 100 &&
+             data.cityCluster is string && data.cityCluster.size() >= 2 && data.cityCluster.size() <= 80 &&
+             data.domain is string && data.domain.size() <= 120 &&
+             data.createdAt is timestamp && data.createdAt <= request.time &&
+             data.updatedAt is timestamp && data.updatedAt <= request.time;
+    }
+
     function isValidCampusProfile(data, campusId) {
       return data.userId is string && data.userId.size() >= 1 && data.userId.size() <= 128 &&
              data.campusId is string && data.campusId == campusId &&
+             (!('cityCluster' in data) || (data.cityCluster is string && data.cityCluster.size() <= 80)) &&
              data.name is string && data.name.size() >= 1 && data.name.size() <= 80 &&
              data.pseudonym is string && data.pseudonym.size() >= 1 && data.pseudonym.size() <= 60 &&
              data.initials is string && data.initials.size() >= 1 && data.initials.size() <= 4 &&
@@ -86,10 +132,14 @@ service cloud.firestore {
              data.major is string && data.major.size() >= 1 && data.major.size() <= 80 &&
              data.bio is string && data.bio.size() <= 300 &&
              data.lookingFor is string && data.lookingFor.size() <= 200 &&
+             (!('intent' in data) || (data.intent is string && data.intent.size() <= 80)) &&
+             (!('gender' in data) || (data.gender is string && data.gender.size() <= 40)) &&
+             (!('lookingForGender' in data) || (data.lookingForGender is string && data.lookingForGender.size() <= 40)) &&
              data.avatarTone is string && isValidTone(data.avatarTone) &&
              data.interests is list && data.interests.size() <= 20 && (data.interests.size() == 0 || data.interests[0] is string) &&
              data.activity is string && data.activity.size() <= 200 &&
              data.campusVerified is bool &&
+             (!('cityClusterVerified' in data) || data.cityClusterVerified is bool) &&
              data.seeded is bool &&
              data.createdAt is timestamp && data.createdAt <= request.time &&
              data.updatedAt is timestamp && data.updatedAt <= request.time;
@@ -98,6 +148,7 @@ service cloud.firestore {
     function isValidPost(data, campusId) {
       return data.userId is string && data.userId.size() >= 1 && data.userId.size() <= 128 &&
              data.campusId is string && data.campusId == campusId &&
+             (!('cityCluster' in data) || (data.cityCluster is string && data.cityCluster.size() <= 80)) &&
              data.authorId is string && data.authorId.size() >= 1 && data.authorId.size() <= 128 &&
              data.author is string && data.author.size() >= 1 && data.author.size() <= 80 &&
              data.initials is string && data.initials.size() >= 1 && data.initials.size() <= 4 &&
@@ -109,10 +160,14 @@ service cloud.firestore {
              data.upvotes is int && data.upvotes >= 0 && data.upvotes <= 1000000 &&
              data.upvotedBy is list && data.upvotedBy.size() <= 500 && (data.upvotedBy.size() == 0 || data.upvotedBy[0] is string) &&
              data.comments is list && data.comments.size() <= 100 && (data.comments.size() == 0 || data.comments[0] is map) &&
+             (!('commentCount' in data) || (data.commentCount is int && data.commentCount >= 0 && data.commentCount <= 1000000)) &&
              data.hubIds is list && data.hubIds.size() <= 20 && (data.hubIds.size() == 0 || data.hubIds[0] is string) &&
              data.anonymous is bool &&
              data.createdAtMillis is int && data.createdAtMillis >= 0 &&
              (!('alias' in data) || (data.alias is string && data.alias.size() <= 80)) &&
+             (!('sensitivityLevel' in data) || (data.sensitivityLevel is string && data.sensitivityLevel in ['none', 'sensitive', 'adult_18', 'distressing'])) &&
+             (!('blurReason' in data) || (data.blurReason is string && data.blurReason.size() <= 120)) &&
+             (!('hiddenByModeration' in data) || data.hiddenByModeration is bool) &&
              (!('media' in data) || (data.media is string && data.media.size() <= 200)) &&
              (!('customMediaUri' in data) || (data.customMediaUri is string && data.customMediaUri.size() <= 1000)) &&
              (!('telegramFileId' in data) || (data.telegramFileId is string && data.telegramFileId.size() <= 256)) &&
@@ -120,6 +175,51 @@ service cloud.firestore {
              (!('telegramMessageId' in data) || (data.telegramMessageId is int && data.telegramMessageId >= 0)) &&
              (!('mediaType' in data) || (data.mediaType is string && data.mediaType in ['image', 'video'])) &&
              (!('reaction' in data) || (data.reaction is string && data.reaction.size() <= 120)) &&
+             data.createdAt is timestamp && data.createdAt <= request.time &&
+             data.updatedAt is timestamp && data.updatedAt <= request.time;
+    }
+
+    function isValidSubComment(data, campusId, postId, commentId) {
+      return data.id is string && data.id == commentId &&
+             data.campusId is string && data.campusId == campusId &&
+             data.postId is string && data.postId == postId &&
+             data.userId is string && data.userId.size() >= 1 && data.userId.size() <= 128 &&
+             data.authorId is string && data.authorId.size() >= 1 && data.authorId.size() <= 128 &&
+             data.author is string && data.author.size() >= 1 && data.author.size() <= 80 &&
+             data.initials is string && data.initials.size() >= 1 && data.initials.size() <= 4 &&
+             data.avatarTone is string && isValidTone(data.avatarTone) &&
+             data.body is string && data.body.size() >= 1 && data.body.size() <= 600 &&
+             data.time is string && data.time.size() >= 1 && data.time.size() <= 40 &&
+             data.anonymous is bool &&
+             (!('parentCommentId' in data) || (data.parentCommentId is string && data.parentCommentId.size() <= 128)) &&
+             (!('hiddenByModeration' in data) || data.hiddenByModeration is bool) &&
+             data.createdAtMillis is int && data.createdAtMillis >= 0 &&
+             data.createdAt is timestamp && data.createdAt <= request.time &&
+             data.updatedAt is timestamp && data.updatedAt <= request.time;
+    }
+
+    function isValidContextNote(data, campusId, postId, noteId) {
+      return data.id is string && data.id == noteId &&
+             data.campusId is string && data.campusId == campusId &&
+             data.postId is string && data.postId == postId &&
+             data.userId is string && data.userId.size() >= 1 && data.userId.size() <= 128 &&
+             data.authorLabel is string && data.authorLabel.size() >= 1 && data.authorLabel.size() <= 80 &&
+             data.body is string && data.body.size() >= 5 && data.body.size() <= 400 &&
+             data.helpfulUids is list && data.helpfulUids.size() <= 500 && (data.helpfulUids.size() == 0 || data.helpfulUids[0] is string) &&
+             data.createdAtMillis is int && data.createdAtMillis >= 0 &&
+             data.createdAt is timestamp && data.createdAt <= request.time &&
+             data.updatedAt is timestamp && data.updatedAt <= request.time;
+    }
+
+    function isValidAnonRequest(data, postId, requestId) {
+      return data.conversationId is string && data.conversationId == requestId &&
+             data.postId is string && data.postId == postId &&
+             (!('commentId' in data) || (data.commentId is string && data.commentId.size() <= 128)) &&
+             data.senderUid is string && data.senderUid.size() >= 1 && data.senderUid.size() <= 128 &&
+             data.senderAlias is string && data.senderAlias.size() >= 1 && data.senderAlias.size() <= 80 &&
+             data.context is string && data.context.size() >= 1 && data.context.size() <= 240 &&
+             data.status is string && data.status in ['pending', 'accepted', 'declined'] &&
+             data.createdAtMillis is int && data.createdAtMillis >= 0 &&
              data.createdAt is timestamp && data.createdAt <= request.time &&
              data.updatedAt is timestamp && data.updatedAt <= request.time;
     }
@@ -191,6 +291,7 @@ service cloud.firestore {
              data.preview is string && data.preview.size() <= 300 &&
              data.time is string && data.time.size() >= 1 && data.time.size() <= 40 &&
              data.messages is list && data.messages.size() <= 300 && (data.messages.size() == 0 || data.messages[0] is map) &&
+             (!('messagesCount' in data) || (data.messagesCount is int && data.messagesCount >= 0 && data.messagesCount <= 1000000)) &&
              data.stageLevel is int && data.stageLevel >= 1 && data.stageLevel <= 3 &&
              data.myOptIn is bool &&
              data.otherOptIn is bool &&
@@ -198,11 +299,24 @@ service cloud.firestore {
              data.seededPeer is bool &&
              data.updatedOrder is int && data.updatedOrder >= 0 &&
              (!('anonymousTargetId' in data) || (data.anonymousTargetId is string && data.anonymousTargetId.size() <= 128)) &&
+             (!('anonPostId' in data) || (data.anonPostId is string && data.anonPostId.size() <= 128)) &&
+             (!('anonCommentId' in data) || (data.anonCommentId is string && data.anonCommentId.size() <= 128)) &&
+             (!('anonCampusId' in data) || (data.anonCampusId is string && data.anonCampusId.size() <= 128)) &&
              data.createdAt is timestamp && data.createdAt <= request.time &&
              data.updatedAt is timestamp && data.updatedAt <= request.time;
     }
 
-    // --- 1. Private User Workspace & Blocks (Strict Owner Isolation) ---
+    function isValidChatMessage(data, msgId) {
+      return data.id is string && data.id == msgId &&
+             data.senderId is string && data.senderId.size() >= 1 && data.senderId.size() <= 128 &&
+             data.senderName is string && data.senderName.size() >= 1 && data.senderName.size() <= 80 &&
+             data.body is string && data.body.size() >= 1 && data.body.size() <= 2000 &&
+             data.time is string && data.time.size() >= 1 && data.time.size() <= 40 &&
+             data.createdAtMillis is int && data.createdAtMillis >= 0 &&
+             data.createdAt is timestamp && data.createdAt <= request.time;
+    }
+
+    // --- 1. Private User Workspace, Blocks & Zero-Knowledge Anon Index ---
     match /users/{userId} {
       // PII (email) lives exclusively in this private workspace doc.
       allow get: if isOwner(userId) && isValidId(userId);
@@ -211,7 +325,7 @@ service cloud.firestore {
       allow create: if isOwner(userId) &&
                        isValidId(userId) &&
                        incoming().keys().hasAll(['userId', 'campusId', 'finishedOnboarding', 'campusVerified', 'bannerDismissed', 'profile', 'votedPostIds', 'joinedHubIds', 'createdAt', 'updatedAt']) &&
-                       incoming().keys().hasOnly(['userId', 'campusId', 'finishedOnboarding', 'campusVerified', 'bannerDismissed', 'profile', 'votedPostIds', 'joinedHubIds', 'createdAt', 'updatedAt']) &&
+                       incoming().keys().hasOnly(['userId', 'campusId', 'finishedOnboarding', 'campusVerified', 'cityClusterVerified', 'cityCluster', 'showSensitiveMedia', 'age18Confirmed', 'discreetNotifications', 'notificationsEnabled', 'bannerDismissed', 'profile', 'votedPostIds', 'joinedHubIds', 'createdAt', 'updatedAt']) &&
                        isValidWorkspace(incoming(), userId);
 
       allow update: if isOwner(userId) &&
@@ -219,7 +333,7 @@ service cloud.firestore {
                        isValidWorkspace(incoming(), userId) &&
                        incoming().userId == existing().userId &&
                        incoming().createdAt == existing().createdAt &&
-                       incoming().diff(existing()).affectedKeys().hasOnly(['campusId', 'finishedOnboarding', 'campusVerified', 'bannerDismissed', 'profile', 'votedPostIds', 'joinedHubIds', 'updatedAt']);
+                       incoming().diff(existing()).affectedKeys().hasOnly(['campusId', 'finishedOnboarding', 'campusVerified', 'cityClusterVerified', 'cityCluster', 'showSensitiveMedia', 'age18Confirmed', 'discreetNotifications', 'notificationsEnabled', 'bannerDismissed', 'profile', 'votedPostIds', 'joinedHubIds', 'updatedAt']);
 
       allow delete: if isOwner(userId) && isValidId(userId);
 
@@ -236,14 +350,51 @@ service cloud.firestore {
         allow update: if false;
         allow delete: if isOwner(userId) && isValidId(blockId);
       }
+
+      match /privatePosts/{postId} {
+        allow get: if isOwner(userId) && isValidId(postId);
+        allow list: if isOwner(userId);
+
+        allow create: if isOwner(userId) &&
+                         isValidId(postId) &&
+                         incoming().keys().hasAll(['userId', 'campusId', 'postId', 'targetType', 'createdAt', 'updatedAt']) &&
+                         incoming().keys().hasOnly(['userId', 'campusId', 'postId', 'parentPostId', 'targetType', 'createdAt', 'updatedAt']) &&
+                         isValidPrivatePostRef(incoming(), userId, postId);
+
+        allow update: if false;
+        allow delete: if isOwner(userId) && isValidId(postId);
+      }
     }
 
-    // --- 2. Shared Live Campus Collections ---
+    // --- 2. Student-Submitted Custom Indian Colleges ---
+    match /customCampuses/{campusId} {
+      allow get: if isSignedIn() && isValidId(campusId);
+      allow list: if isSignedIn();
+
+      allow create: if isSignedIn() &&
+                       isValidId(campusId) &&
+                       incoming().userId == request.auth.uid &&
+                       incoming().keys().hasAll(['userId', 'id', 'name', 'shortName', 'location', 'cityCluster', 'domain', 'createdAt', 'updatedAt']) &&
+                       incoming().keys().hasOnly(['userId', 'id', 'name', 'shortName', 'location', 'cityCluster', 'domain', 'createdAt', 'updatedAt']) &&
+                       isValidCustomCampus(incoming(), campusId);
+
+      allow update: if isSignedIn() &&
+                       isValidId(campusId) &&
+                       existing().userId == request.auth.uid &&
+                       incoming().userId == existing().userId &&
+                       incoming().id == existing().id &&
+                       incoming().createdAt == existing().createdAt &&
+                       isValidCustomCampus(incoming(), campusId);
+
+      allow delete: if isSignedIn() && isValidId(campusId) && (existing().userId == request.auth.uid || isAdmin());
+    }
+
+    // --- 3. Shared Live Campus Collections ---
     match /campuses/{campusId} {
       allow read, write: if false;
 
       match /profiles/{profileId} {
-        // Public discoverable student cards (strictly no PII / email stored here).
+        // Public discoverable student cards (strictly no PII / email stored here; seeded creation disallowed).
         allow get: if isSignedIn() && isValidId(campusId) && isValidId(profileId);
         allow list: if isSignedIn() && isValidId(campusId);
 
@@ -251,9 +402,10 @@ service cloud.firestore {
                          isValidId(campusId) &&
                          isValidId(profileId) &&
                          incoming().userId == request.auth.uid &&
-                         (incoming().seeded == true || profileId == request.auth.uid) &&
+                         profileId == request.auth.uid &&
+                         incoming().seeded == false &&
                          incoming().keys().hasAll(['userId', 'campusId', 'name', 'pseudonym', 'initials', 'handle', 'year', 'major', 'bio', 'lookingFor', 'avatarTone', 'interests', 'activity', 'campusVerified', 'seeded', 'createdAt', 'updatedAt']) &&
-                         incoming().keys().hasOnly(['userId', 'campusId', 'name', 'pseudonym', 'initials', 'handle', 'year', 'major', 'bio', 'lookingFor', 'avatarTone', 'interests', 'activity', 'campusVerified', 'seeded', 'createdAt', 'updatedAt']) &&
+                         incoming().keys().hasOnly(['userId', 'campusId', 'cityCluster', 'name', 'pseudonym', 'initials', 'handle', 'year', 'major', 'bio', 'lookingFor', 'intent', 'gender', 'lookingForGender', 'avatarTone', 'interests', 'activity', 'campusVerified', 'cityClusterVerified', 'seeded', 'createdAt', 'updatedAt']) &&
                          isValidCampusProfile(incoming(), campusId);
 
         allow update: if isSignedIn() &&
@@ -266,7 +418,7 @@ service cloud.firestore {
                          incoming().campusId == existing().campusId &&
                          incoming().seeded == existing().seeded &&
                          incoming().createdAt == existing().createdAt &&
-                         incoming().diff(existing()).affectedKeys().hasOnly(['name', 'pseudonym', 'initials', 'handle', 'year', 'major', 'bio', 'lookingFor', 'avatarTone', 'interests', 'activity', 'campusVerified', 'updatedAt']);
+                         incoming().diff(existing()).affectedKeys().hasOnly(['cityCluster', 'name', 'pseudonym', 'initials', 'handle', 'year', 'major', 'bio', 'lookingFor', 'intent', 'gender', 'lookingForGender', 'avatarTone', 'interests', 'activity', 'campusVerified', 'cityClusterVerified', 'updatedAt']);
 
         allow delete: if isSignedIn() && isValidId(campusId) && isValidId(profileId) && existing().userId == request.auth.uid;
       }
@@ -278,9 +430,12 @@ service cloud.firestore {
         allow create: if isSignedIn() &&
                          isValidId(campusId) &&
                          isValidId(postId) &&
-                         incoming().userId == request.auth.uid &&
+                         (
+                           (incoming().anonymous == false && incoming().userId == request.auth.uid && incoming().authorId == request.auth.uid) ||
+                           (incoming().anonymous == true && incoming().userId == 'anonymous' && incoming().authorId == 'anon' && hasPrivatePostAfter(request.auth.uid, postId))
+                         ) &&
                          incoming().keys().hasAll(['userId', 'campusId', 'authorId', 'author', 'initials', 'handle', 'avatarTone', 'time', 'body', 'tag', 'upvotes', 'upvotedBy', 'comments', 'hubIds', 'anonymous', 'createdAtMillis', 'createdAt', 'updatedAt']) &&
-                         incoming().keys().hasOnly(['userId', 'campusId', 'authorId', 'author', 'initials', 'handle', 'avatarTone', 'time', 'body', 'tag', 'upvotes', 'upvotedBy', 'comments', 'hubIds', 'anonymous', 'alias', 'media', 'customMediaUri', 'telegramFileId', 'telegramThumbFileId', 'telegramMessageId', 'mediaType', 'reaction', 'createdAtMillis', 'createdAt', 'updatedAt']) &&
+                         incoming().keys().hasOnly(['userId', 'campusId', 'cityCluster', 'authorId', 'author', 'initials', 'handle', 'avatarTone', 'time', 'body', 'tag', 'upvotes', 'upvotedBy', 'comments', 'commentCount', 'hubIds', 'anonymous', 'alias', 'sensitivityLevel', 'blurReason', 'hiddenByModeration', 'media', 'customMediaUri', 'telegramFileId', 'telegramThumbFileId', 'telegramMessageId', 'mediaType', 'reaction', 'createdAtMillis', 'createdAt', 'updatedAt']) &&
                          isValidPost(incoming(), campusId);
 
         allow update: if isSignedIn() &&
@@ -291,13 +446,158 @@ service cloud.firestore {
                          incoming().campusId == existing().campusId &&
                          incoming().authorId == existing().authorId &&
                          incoming().createdAt == existing().createdAt && (
-                           // Action 1: Author edit
-                           (existing().userId == request.auth.uid && incoming().diff(existing()).affectedKeys().hasOnly(['body', 'tag', 'reaction', 'updatedAt'])) ||
-                           // Action 2: Community upvote & comment interaction
-                           incoming().diff(existing()).affectedKeys().hasOnly(['comments', 'upvotes', 'upvotedBy', 'updatedAt'])
+                           // Action 1: Author edit (public owner or zero-knowledge privatePost owner)
+                           (((existing().anonymous == false && existing().userId == request.auth.uid) ||
+                             (existing().anonymous == true && hasPrivatePost(request.auth.uid, postId))) &&
+                             incoming().diff(existing()).affectedKeys().hasOnly(['body', 'tag', 'reaction', 'sensitivityLevel', 'blurReason', 'updatedAt'])) ||
+                           // Action 2: Community upvote & commentCount/legacy-comment interaction
+                           incoming().diff(existing()).affectedKeys().hasOnly(['comments', 'commentCount', 'upvotes', 'upvotedBy', 'updatedAt']) ||
+                           // Action 3: Admin moderation visibility update
+                           (isAdmin() && incoming().diff(existing()).affectedKeys().hasOnly(['hiddenByModeration', 'sensitivityLevel', 'blurReason', 'updatedAt']))
                          );
 
-        allow delete: if isSignedIn() && isValidId(campusId) && isValidId(postId) && existing().userId == request.auth.uid;
+        allow delete: if isSignedIn() &&
+                         isValidId(campusId) &&
+                         isValidId(postId) &&
+                         ((existing().anonymous == false && existing().userId == request.auth.uid) ||
+                          (existing().anonymous == true && hasPrivatePost(request.auth.uid, postId)) ||
+                          isAdmin());
+
+        match /comments/{commentId} {
+          allow get: if isSignedIn() && isValidId(campusId) && isValidId(postId) && isValidId(commentId);
+          allow list: if isSignedIn() && isValidId(campusId) && isValidId(postId);
+
+          allow create: if isSignedIn() &&
+                           isValidId(campusId) &&
+                           isValidId(postId) &&
+                           isValidId(commentId) &&
+                           (
+                             (incoming().anonymous == false && incoming().userId == request.auth.uid && incoming().authorId == request.auth.uid) ||
+                             (incoming().anonymous == true && incoming().userId == 'anonymous' && incoming().authorId == 'anon' && hasPrivatePostAfter(request.auth.uid, commentId))
+                           ) &&
+                           incoming().keys().hasAll(['id', 'postId', 'campusId', 'userId', 'authorId', 'author', 'initials', 'avatarTone', 'body', 'time', 'anonymous', 'createdAtMillis', 'createdAt', 'updatedAt']) &&
+                           incoming().keys().hasOnly(['id', 'postId', 'campusId', 'userId', 'authorId', 'author', 'initials', 'avatarTone', 'body', 'time', 'anonymous', 'parentCommentId', 'hiddenByModeration', 'createdAtMillis', 'createdAt', 'updatedAt']) &&
+                           isValidSubComment(incoming(), campusId, postId, commentId);
+
+          allow update: if isAdmin() &&
+                           isValidId(campusId) &&
+                           isValidId(postId) &&
+                           isValidId(commentId) &&
+                           isValidSubComment(incoming(), campusId, postId, commentId) &&
+                           incoming().diff(existing()).affectedKeys().hasOnly(['hiddenByModeration', 'updatedAt']);
+
+          allow delete: if isSignedIn() &&
+                           isValidId(campusId) &&
+                           isValidId(postId) &&
+                           isValidId(commentId) &&
+                           ((existing().anonymous == false && existing().userId == request.auth.uid) ||
+                            (existing().anonymous == true && hasPrivatePost(request.auth.uid, commentId)) ||
+                            isAdmin());
+
+          match /anonRequests/{requestId} {
+            allow get: if isSignedIn() &&
+                          isValidId(campusId) &&
+                          isValidId(postId) &&
+                          isValidId(commentId) &&
+                          isValidId(requestId) &&
+                          (hasPrivatePost(request.auth.uid, commentId) || existing().senderUid == request.auth.uid);
+
+            allow list: if isSignedIn() &&
+                           isValidId(campusId) &&
+                           isValidId(postId) &&
+                           isValidId(commentId) &&
+                           (hasPrivatePost(request.auth.uid, commentId) || resource.data.senderUid == request.auth.uid);
+
+            allow create: if isSignedIn() &&
+                             isValidId(campusId) &&
+                             isValidId(postId) &&
+                             isValidId(commentId) &&
+                             isValidId(requestId) &&
+                             incoming().senderUid == request.auth.uid &&
+                             incoming().status == 'pending' &&
+                             incoming().commentId == commentId &&
+                             incoming().keys().hasAll(['conversationId', 'postId', 'commentId', 'senderUid', 'senderAlias', 'context', 'status', 'createdAtMillis', 'createdAt', 'updatedAt']) &&
+                             incoming().keys().hasOnly(['conversationId', 'postId', 'commentId', 'senderUid', 'senderAlias', 'context', 'status', 'createdAtMillis', 'createdAt', 'updatedAt']) &&
+                             isValidAnonRequest(incoming(), postId, requestId);
+
+            allow update: if isSignedIn() &&
+                             isValidId(campusId) &&
+                             isValidId(postId) &&
+                             isValidId(commentId) &&
+                             isValidId(requestId) &&
+                             hasPrivatePost(request.auth.uid, commentId) &&
+                             isValidAnonRequest(incoming(), postId, requestId) &&
+                             incoming().senderUid == existing().senderUid &&
+                             incoming().conversationId == existing().conversationId &&
+                             incoming().createdAt == existing().createdAt &&
+                             incoming().status in ['accepted', 'declined'] &&
+                             incoming().diff(existing()).affectedKeys().hasOnly(['status', 'updatedAt']);
+
+            allow delete: if isSignedIn() && (hasPrivatePost(request.auth.uid, commentId) || existing().senderUid == request.auth.uid);
+          }
+        }
+
+        match /contextNotes/{noteId} {
+          allow get: if isSignedIn() && isValidId(campusId) && isValidId(postId) && isValidId(noteId);
+          allow list: if isSignedIn() && isValidId(campusId) && isValidId(postId);
+
+          allow create: if isSignedIn() &&
+                           isValidId(campusId) &&
+                           isValidId(postId) &&
+                           isValidId(noteId) &&
+                           incoming().userId == request.auth.uid &&
+                           incoming().keys().hasAll(['id', 'postId', 'campusId', 'userId', 'authorLabel', 'body', 'helpfulUids', 'createdAtMillis', 'createdAt', 'updatedAt']) &&
+                           incoming().keys().hasOnly(['id', 'postId', 'campusId', 'userId', 'authorLabel', 'body', 'helpfulUids', 'createdAtMillis', 'createdAt', 'updatedAt']) &&
+                           isValidContextNote(incoming(), campusId, postId, noteId);
+
+          allow update: if isSignedIn() &&
+                           isValidId(campusId) &&
+                           isValidId(postId) &&
+                           isValidId(noteId) &&
+                           isValidContextNote(incoming(), campusId, postId, noteId) &&
+                           incoming().userId == existing().userId &&
+                           incoming().createdAt == existing().createdAt &&
+                           incoming().diff(existing()).affectedKeys().hasOnly(['helpfulUids', 'updatedAt']);
+
+          allow delete: if isSignedIn() && (existing().userId == request.auth.uid || isAdmin());
+        }
+
+        match /anonRequests/{requestId} {
+          allow get: if isSignedIn() &&
+                        isValidId(campusId) &&
+                        isValidId(postId) &&
+                        isValidId(requestId) &&
+                        (hasPrivatePost(request.auth.uid, postId) || existing().senderUid == request.auth.uid);
+
+          allow list: if isSignedIn() &&
+                         isValidId(campusId) &&
+                         isValidId(postId) &&
+                         (hasPrivatePost(request.auth.uid, postId) || resource.data.senderUid == request.auth.uid);
+
+          allow create: if isSignedIn() &&
+                           isValidId(campusId) &&
+                           isValidId(postId) &&
+                           isValidId(requestId) &&
+                           incoming().senderUid == request.auth.uid &&
+                           incoming().status == 'pending' &&
+                           incoming().keys().hasAll(['conversationId', 'postId', 'senderUid', 'senderAlias', 'context', 'status', 'createdAtMillis', 'createdAt', 'updatedAt']) &&
+                           incoming().keys().hasOnly(['conversationId', 'postId', 'commentId', 'senderUid', 'senderAlias', 'context', 'status', 'createdAtMillis', 'createdAt', 'updatedAt']) &&
+                           isValidAnonRequest(incoming(), postId, requestId);
+
+          allow update: if isSignedIn() &&
+                           isValidId(campusId) &&
+                           isValidId(postId) &&
+                           isValidId(requestId) &&
+                           hasPrivatePost(request.auth.uid, postId) &&
+                           isValidAnonRequest(incoming(), postId, requestId) &&
+                           incoming().senderUid == existing().senderUid &&
+                           incoming().conversationId == existing().conversationId &&
+                           incoming().createdAt == existing().createdAt &&
+                           incoming().status in ['accepted', 'declined'] &&
+                           incoming().diff(existing()).affectedKeys().hasOnly(['status', 'updatedAt']);
+
+          allow delete: if isSignedIn() && (hasPrivatePost(request.auth.uid, postId) || existing().senderUid == request.auth.uid);
+        }
       }
 
       match /vibes/{vibeId} {
@@ -322,7 +622,7 @@ service cloud.firestore {
                          incoming().createdAt == existing().createdAt &&
                          incoming().diff(existing()).affectedKeys().hasOnly(['title', 'description', 'updatedAt']);
 
-        allow delete: if isSignedIn() && isValidId(campusId) && isValidId(vibeId) && existing().userId == request.auth.uid;
+        allow delete: if isSignedIn() && isValidId(campusId) && isValidId(vibeId) && (existing().userId == request.auth.uid || isAdmin());
       }
 
       match /hubs/{hubId} {
@@ -350,7 +650,7 @@ service cloud.firestore {
                            (existing().userId == request.auth.uid && incoming().diff(existing()).affectedKeys().hasOnly(['name', 'description', 'pinnedEvent', 'eventTime', 'updatedAt']))
                          );
 
-        allow delete: if isSignedIn() && isValidId(campusId) && isValidId(hubId) && existing().userId == request.auth.uid;
+        allow delete: if isSignedIn() && isValidId(campusId) && isValidId(hubId) && (existing().userId == request.auth.uid || isAdmin());
       }
 
       match /reports/{reportId} {
@@ -367,7 +667,8 @@ service cloud.firestore {
                          incoming().keys().hasOnly(['userId', 'campusId', 'targetType', 'targetId', 'targetName', 'preview', 'reason', 'reporterId', 'status', 'createdAtMillis', 'createdAt', 'updatedAt']) &&
                          isValidReport(incoming(), campusId);
 
-        allow update: if isSignedIn() &&
+        // Strictly locked to verified admins (request.auth.token.admin == true) with terminal status lock
+        allow update: if isAdmin() &&
                          isValidId(campusId) &&
                          isValidId(reportId) &&
                          isValidReport(incoming(), campusId) &&
@@ -378,11 +679,11 @@ service cloud.firestore {
                          existing().status in ['pending', 'under_review'] &&
                          incoming().diff(existing()).affectedKeys().hasOnly(['status', 'updatedAt']);
 
-        allow delete: if isSignedIn() && isValidId(campusId) && isValidId(reportId) && existing().userId == request.auth.uid;
+        allow delete: if isSignedIn() && isValidId(campusId) && isValidId(reportId) && (existing().userId == request.auth.uid || isAdmin());
       }
     }
 
-    // --- 3. Two-Participant Private Conversations ---
+    // --- 4. Two-Participant Private Conversations & Unlimited Subcollection Messages ---
     match /conversations/{conversationId} {
       allow get: if isSignedIn() && isValidId(conversationId) && request.auth.uid in existing().memberUids;
       allow list: if isSignedIn() && request.auth.uid in resource.data.memberUids;
@@ -393,21 +694,54 @@ service cloud.firestore {
                        incoming().initiatorId == request.auth.uid &&
                        request.auth.uid in incoming().memberUids &&
                        incoming().keys().hasAll(['userId', 'campusId', 'memberUids', 'initiatorId', 'initiatorName', 'participantId', 'name', 'alias', 'initials', 'avatarTone', 'anonymous', 'accepted', 'unread', 'unreadByUids', 'context', 'preview', 'time', 'messages', 'stageLevel', 'myOptIn', 'otherOptIn', 'optInUids', 'seededPeer', 'updatedOrder', 'createdAt', 'updatedAt']) &&
-                       incoming().keys().hasOnly(['userId', 'campusId', 'memberUids', 'initiatorId', 'initiatorName', 'participantId', 'name', 'alias', 'initials', 'avatarTone', 'anonymous', 'anonymousTargetId', 'accepted', 'unread', 'unreadByUids', 'context', 'preview', 'time', 'messages', 'stageLevel', 'myOptIn', 'otherOptIn', 'optInUids', 'seededPeer', 'updatedOrder', 'createdAt', 'updatedAt']) &&
+                       incoming().keys().hasOnly(['userId', 'campusId', 'memberUids', 'initiatorId', 'initiatorName', 'participantId', 'name', 'alias', 'initials', 'avatarTone', 'anonymous', 'anonymousTargetId', 'anonPostId', 'anonCommentId', 'anonCampusId', 'accepted', 'unread', 'unreadByUids', 'context', 'preview', 'time', 'messages', 'messagesCount', 'stageLevel', 'myOptIn', 'otherOptIn', 'optInUids', 'seededPeer', 'updatedOrder', 'createdAt', 'updatedAt']) &&
                        isValidConversation(incoming());
 
       allow update: if isSignedIn() &&
                        isValidId(conversationId) &&
-                       request.auth.uid in existing().memberUids &&
                        isValidConversation(incoming()) &&
                        incoming().userId == existing().userId &&
                        incoming().campusId == existing().campusId &&
-                       incoming().memberUids == existing().memberUids &&
                        incoming().initiatorId == existing().initiatorId &&
-                       incoming().createdAt == existing().createdAt &&
-                       incoming().diff(existing()).affectedKeys().hasOnly(['accepted', 'unread', 'unreadByUids', 'preview', 'time', 'messages', 'stageLevel', 'myOptIn', 'otherOptIn', 'optInUids', 'updatedOrder', 'updatedAt']);
+                       incoming().createdAt == existing().createdAt && (
+                         // Case 1: Active participant updates thread state or opt-in
+                         (request.auth.uid in existing().memberUids &&
+                          incoming().memberUids == existing().memberUids &&
+                          incoming().diff(existing()).affectedKeys().hasOnly(['accepted', 'unread', 'unreadByUids', 'preview', 'time', 'messages', 'messagesCount', 'stageLevel', 'myOptIn', 'otherOptIn', 'optInUids', 'updatedOrder', 'updatedAt'])) ||
+                         // Case 2: Zero-knowledge anonymous author accepts pending DM request and joins memberUids
+                         (!(request.auth.uid in existing().memberUids) &&
+                          existing().memberUids.size() == 1 &&
+                          incoming().memberUids.size() == 2 &&
+                          request.auth.uid in incoming().memberUids &&
+                          existing().memberUids[0] in incoming().memberUids &&
+                          (
+                            ('anonCommentId' in existing() && existing().anonCommentId is string && existing().anonCommentId.size() > 0 && hasPrivatePost(request.auth.uid, existing().anonCommentId)) ||
+                            ('anonPostId' in existing() && existing().anonPostId is string && existing().anonPostId.size() > 0 && hasPrivatePost(request.auth.uid, existing().anonPostId))
+                          ) &&
+                          incoming().diff(existing()).affectedKeys().hasOnly(['memberUids', 'accepted', 'unread', 'unreadByUids', 'preview', 'updatedOrder', 'updatedAt']))
+                       );
 
       allow delete: if isSignedIn() && isValidId(conversationId) && request.auth.uid in existing().memberUids;
+
+      match /messages/{messageId} {
+        function isMember() {
+          return isSignedIn() && request.auth.uid in get(/databases/$(database)/documents/conversations/$(conversationId)).data.memberUids;
+        }
+
+        allow get: if isValidId(conversationId) && isValidId(messageId) && isMember();
+        allow list: if isValidId(conversationId) && isMember();
+
+        allow create: if isValidId(conversationId) &&
+                         isValidId(messageId) &&
+                         isMember() &&
+                         incoming().senderId == request.auth.uid &&
+                         incoming().keys().hasAll(['id', 'senderId', 'senderName', 'body', 'time', 'createdAtMillis', 'createdAt']) &&
+                         incoming().keys().hasOnly(['id', 'senderId', 'senderName', 'body', 'time', 'createdAtMillis', 'createdAt']) &&
+                         isValidChatMessage(incoming(), messageId);
+
+        allow update: if false;
+        allow delete: if isValidId(conversationId) && isValidId(messageId) && isMember() && existing().senderId == request.auth.uid;
+      }
     }
   }
 }

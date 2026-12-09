@@ -11,7 +11,8 @@ const PROJECT_ID = process.env.GCP_PROJECT || "demo-no-project";
 const ALICE_UID = "alice_123";
 const BOB_UID = "bob_456";
 const CHARLIE_UID = "charlie_789";
-const CAMPUS_ID = "northstar";
+const ADMIN_UID = "admin_001";
+const CAMPUS_ID = "iitd";
 
 const [emulatorHost, emulatorPortStr] = (process.env.FIRESTORE_EMULATOR_HOST || "127.0.0.1:8085").split(":");
 const emulatorPort = parseInt(emulatorPortStr, 10);
@@ -19,17 +20,19 @@ const emulatorPort = parseInt(emulatorPortStr, 10);
 function validPrivateProfile(id = ALICE_UID) {
   return {
     id,
-    name: "Maya Rivera",
+    name: "Aarav Sharma",
     pseudonym: "Quiet Comet",
-    initials: "MR",
-    handle: "maya.r",
+    initials: "AS",
+    handle: "aarav.s",
     year: "2nd year",
     major: "Computer Science",
     bio: "Building little things on campus.",
     lookingFor: "Study partners & build buddies",
-    campus: "Northstar University",
+    campus: "IIT Delhi",
     campusId: CAMPUS_ID,
-    email: "maya@northstar.edu",
+    cityCluster: "Delhi NCR",
+    intent: "Study & Startups",
+    email: "aarav@iitd.ac.in",
     avatarTone: "deep",
     interests: ["Dev / Tech", "Music", "Design"],
     activity: "Found 2 study buddies",
@@ -42,6 +45,12 @@ function validWorkspace(uid = ALICE_UID, ts = new Date(Date.now() - 1000)) {
     campusId: CAMPUS_ID,
     finishedOnboarding: false,
     campusVerified: false,
+    cityClusterVerified: true,
+    cityCluster: "Delhi NCR",
+    showSensitiveMedia: false,
+    age18Confirmed: false,
+    discreetNotifications: true,
+    notificationsEnabled: true,
     bannerDismissed: false,
     profile: validPrivateProfile(uid),
     votedPostIds: [],
@@ -55,32 +64,36 @@ function validCampusProfile(uid = ALICE_UID, ts = new Date(Date.now() - 1000)) {
   return {
     userId: uid,
     campusId: CAMPUS_ID,
-    name: "Maya Rivera",
+    cityCluster: "Delhi NCR",
+    name: "Aarav Sharma",
     pseudonym: "Quiet Comet",
-    initials: "MR",
-    handle: "maya.r",
+    initials: "AS",
+    handle: "aarav.s",
     year: "2nd year",
     major: "Computer Science",
     bio: "Building little things on campus.",
     lookingFor: "Study partners & build buddies",
+    intent: "Study & Startups",
     avatarTone: "deep",
     interests: ["Dev / Tech", "Music", "Design"],
     activity: "Active on Vibe",
     campusVerified: true,
+    cityClusterVerified: true,
     seeded: false,
     createdAt: ts,
     updatedAt: ts,
   };
 }
 
-function validPost(uid = ALICE_UID, ts = new Date(Date.now() - 1000)) {
+function validPost(uid = ALICE_UID, ts = new Date(Date.now() - 1000), anonymous = false) {
   return {
-    userId: uid,
+    userId: anonymous ? "anonymous" : uid,
     campusId: CAMPUS_ID,
-    authorId: uid,
-    author: "Maya Rivera",
-    initials: "MR",
-    handle: "maya.r",
+    cityCluster: "Delhi NCR",
+    authorId: anonymous ? "anon" : uid,
+    author: anonymous ? "Anonymous student" : "Aarav Sharma",
+    initials: anonymous ? "?" : "AS",
+    handle: anonymous ? "anonymous" : "aarav.s",
     avatarTone: "deep",
     time: "just now",
     body: "Anyone studying in the library tonight?",
@@ -88,8 +101,12 @@ function validPost(uid = ALICE_UID, ts = new Date(Date.now() - 1000)) {
     upvotes: 0,
     upvotedBy: [],
     comments: [],
+    commentCount: 0,
     hubIds: ["tech"],
-    anonymous: false,
+    anonymous,
+    sensitivityLevel: "none",
+    blurReason: "",
+    hiddenByModeration: false,
     createdAtMillis: Date.now() - 1000,
     createdAt: ts,
     updatedAt: ts,
@@ -119,22 +136,23 @@ function validConversation(uid = ALICE_UID, peerUid = BOB_UID, ts = new Date(Dat
   return {
     userId: uid,
     campusId: CAMPUS_ID,
-    memberUids: [uid, peerUid],
+    memberUids: peerUid ? [uid, peerUid] : [uid],
     initiatorId: uid,
-    initiatorName: "Maya Rivera",
-    participantId: peerUid,
-    name: "Bob Chen",
+    initiatorName: "Aarav Sharma",
+    participantId: peerUid || "anon",
+    name: peerUid ? "Bob Chen" : "Anonymous student",
     alias: "Solar Fox",
-    initials: "BC",
+    initials: "SF",
     avatarTone: "violet",
     anonymous: true,
     accepted: false,
     unread: true,
-    unreadByUids: [peerUid],
+    unreadByUids: peerUid ? [peerUid] : [],
     context: "Connected through Discover",
     preview: "Message request · awaiting response",
     time: "now",
     messages: [],
+    messagesCount: 0,
     stageLevel: 1,
     myOptIn: false,
     otherOptIn: false,
@@ -175,11 +193,11 @@ test("Unauthenticated user cannot read or write any Vibe collections", async () 
   await assertFails(unauthDb.collection("users").doc(ALICE_UID).get());
   await assertFails(unauthDb.collection("users").doc(ALICE_UID).set(validWorkspace()));
   await assertFails(unauthDb.collection("campuses").doc(CAMPUS_ID).collection("posts").where("campusId", "==", CAMPUS_ID).get());
-  await assertFails(unauthDb.collection("campuses").doc(CAMPUS_ID).collection("hubs").where("campusId", "==", CAMPUS_ID).get());
+  await assertFails(unauthDb.collection("customCampuses").get());
   await assertFails(unauthDb.collection("conversations").where("memberUids", "array-contains", ALICE_UID).get());
 });
 
-test("Authenticated owner workspace PII stays strictly isolated", async () => {
+test("Authenticated owner workspace PII & sensitivity prefs stay strictly isolated", async () => {
   const aliceDb = testEnv.authenticatedContext(ALICE_UID).firestore();
   const bobDb = testEnv.authenticatedContext(BOB_UID).firestore();
 
@@ -188,6 +206,8 @@ test("Authenticated owner workspace PII stays strictly isolated", async () => {
   await assertSucceeds(
     aliceDb.collection("users").doc(ALICE_UID).update({
       campusVerified: true,
+      showSensitiveMedia: true,
+      age18Confirmed: true,
       updatedAt: new Date(Date.now() - 500),
     })
   );
@@ -203,7 +223,7 @@ test("Authenticated owner workspace PII stays strictly isolated", async () => {
   await assertFails(bobDb.collection("users").get());
 });
 
-test("Shared campus profiles reject PII email field and enforce owner updates", async () => {
+test("Shared campus profiles reject PII email, block seeded spam flooding, and enforce owner updates", async () => {
   const aliceDb = testEnv.authenticatedContext(ALICE_UID).firestore();
   const bobDb = testEnv.authenticatedContext(BOB_UID).firestore();
 
@@ -211,11 +231,19 @@ test("Shared campus profiles reject PII email field and enforce owner updates", 
     aliceDb.collection("campuses").doc(CAMPUS_ID).collection("profiles").doc(ALICE_UID).set(validCampusProfile(ALICE_UID))
   );
 
+  // Reject arbitrary seeded profile creation spam
+  await assertFails(
+    bobDb.collection("campuses").doc(CAMPUS_ID).collection("profiles").doc("fake_seeded_profile").set({
+      ...validCampusProfile(BOB_UID),
+      seeded: true,
+    })
+  );
+
   // Reject ghost email field on public campus profile
   await assertFails(
     bobDb.collection("campuses").doc(CAMPUS_ID).collection("profiles").doc(BOB_UID).set({
       ...validCampusProfile(BOB_UID),
-      email: "bob@northstar.edu",
+      email: "bob@iitd.ac.in",
     })
   );
 
@@ -229,61 +257,155 @@ test("Shared campus profiles reject PII email field and enforce owner updates", 
   );
 });
 
-test("Shared campus posts & custom hubs allow multi-user collaboration while protecting ownership", async () => {
+test("Zero-knowledge anonymous posts & anonRequests route DMs securely without UID leaks", async () => {
   const aliceDb = testEnv.authenticatedContext(ALICE_UID).firestore();
   const bobDb = testEnv.authenticatedContext(BOB_UID).firestore();
+  const charlieDb = testEnv.authenticatedContext(CHARLIE_UID).firestore();
+  const ts = new Date(Date.now() - 1000);
 
-  await assertSucceeds(
-    aliceDb.collection("campuses").doc(CAMPUS_ID).collection("posts").doc("post-1").set(validPost(ALICE_UID))
-  );
-
-  // Post with Telegram media metadata succeeds; invalid mediaType rejected
-  await assertSucceeds(
-    aliceDb.collection("campuses").doc(CAMPUS_ID).collection("posts").doc("post-tg").set({
-      ...validPost(ALICE_UID),
-      telegramFileId: "AgACAgUAAxkBAAIBQ2abc123",
-      telegramMessageId: 42,
-      mediaType: "image",
-    })
-  );
+  // Creating anonymous post with a real UID directly in public doc MUST fail
   await assertFails(
-    aliceDb.collection("campuses").doc(CAMPUS_ID).collection("posts").doc("post-bad-tg").set({
-      ...validPost(ALICE_UID),
-      telegramFileId: "AgACAgUAAxkBAAIBQ2abc123",
-      mediaType: "executable",
+    aliceDb.collection("campuses").doc(CAMPUS_ID).collection("posts").doc("anon-bad").set({
+      ...validPost(ALICE_UID, ts, true),
+      userId: ALICE_UID,
     })
   );
 
-  // Bob can comment & upvote on Alice's post
+  // Batched write: privatePosts/{postId} + zero-knowledge public anonymous post
+  const batch = aliceDb.batch();
+  batch.set(
+    aliceDb.collection("users").doc(ALICE_UID).collection("privatePosts").doc("anon-post-1"),
+    {
+      userId: ALICE_UID,
+      campusId: CAMPUS_ID,
+      postId: "anon-post-1",
+      targetType: "post",
+      createdAt: ts,
+      updatedAt: ts,
+    }
+  );
+  batch.set(
+    aliceDb.collection("campuses").doc(CAMPUS_ID).collection("posts").doc("anon-post-1"),
+    validPost(ALICE_UID, ts, true)
+  );
+  await assertSucceeds(batch.commit());
+
+  // Bob initiates DM to anonymous post author
   await assertSucceeds(
-    bobDb.collection("campuses").doc(CAMPUS_ID).collection("posts").doc("post-1").update({
-      upvotes: 1,
-      upvotedBy: [BOB_UID],
-      comments: [
-        {
-          id: "c-1",
-          authorId: BOB_UID,
-          author: "Bob Chen",
-          initials: "BC",
-          avatarTone: "violet",
-          body: "Count me in!",
-          time: "now",
-          anonymous: false,
-          replies: [],
-        },
-      ],
+    bobDb.collection("conversations").doc("chat-anon-1").set({
+      ...validConversation(BOB_UID, null, ts),
+      anonPostId: "anon-post-1",
+      anonCampusId: CAMPUS_ID,
+    })
+  );
+  await assertSucceeds(
+    bobDb.collection("campuses").doc(CAMPUS_ID).collection("posts").doc("anon-post-1").collection("anonRequests").doc("chat-anon-1").set({
+      conversationId: "chat-anon-1",
+      postId: "anon-post-1",
+      senderUid: BOB_UID,
+      senderAlias: "Solar Fox",
+      context: "Replying to your anonymous confession",
+      status: "pending",
+      createdAtMillis: Date.now() - 500,
+      createdAt: ts,
+      updatedAt: ts,
+    })
+  );
+
+  // Charlie cannot read Alice's anonRequests
+  await assertFails(
+    charlieDb.collection("campuses").doc(CAMPUS_ID).collection("posts").doc("anon-post-1").collection("anonRequests").get()
+  );
+
+  // Alice reads her anonRequests and joins the conversation
+  await assertSucceeds(
+    aliceDb.collection("campuses").doc(CAMPUS_ID).collection("posts").doc("anon-post-1").collection("anonRequests").get()
+  );
+  await assertSucceeds(
+    aliceDb.collection("campuses").doc(CAMPUS_ID).collection("posts").doc("anon-post-1").collection("anonRequests").doc("chat-anon-1").update({
+      status: "accepted",
       updatedAt: new Date(Date.now() - 200),
     })
   );
-
-  // Bob cannot edit Alice's post body or delete Alice's post
-  await assertFails(
-    bobDb.collection("campuses").doc(CAMPUS_ID).collection("posts").doc("post-1").update({
-      body: "Tampered body",
+  await assertSucceeds(
+    aliceDb.collection("conversations").doc("chat-anon-1").update({
+      memberUids: [BOB_UID, ALICE_UID],
+      accepted: true,
+      unread: false,
+      unreadByUids: [],
+      preview: "Accepted anonymous hello",
+      updatedOrder: Date.now(),
       updatedAt: new Date(Date.now() - 100),
     })
   );
-  await assertFails(bobDb.collection("campuses").doc(CAMPUS_ID).collection("posts").doc("post-1").delete());
+
+  // Charlie (non-owner of privatePost) CANNOT join Bob's conversation
+  await assertFails(
+    charlieDb.collection("conversations").doc("chat-anon-1").update({
+      memberUids: [BOB_UID, ALICE_UID, CHARLIE_UID],
+      accepted: true,
+      updatedAt: new Date(Date.now() - 50),
+    })
+  );
+});
+
+test("Subcollection comments, contextNotes, and customCampuses enforce ownership", async () => {
+  const aliceDb = testEnv.authenticatedContext(ALICE_UID).firestore();
+  const bobDb = testEnv.authenticatedContext(BOB_UID).firestore();
+  const ts = new Date(Date.now() - 1000);
+
+  await assertSucceeds(
+    aliceDb.collection("campuses").doc(CAMPUS_ID).collection("posts").doc("post-1").set(validPost(ALICE_UID, ts, false))
+  );
+
+  // Bob writes subcollection comment & context note
+  await assertSucceeds(
+    bobDb.collection("campuses").doc(CAMPUS_ID).collection("posts").doc("post-1").collection("comments").doc("c-1").set({
+      id: "c-1",
+      postId: "post-1",
+      campusId: CAMPUS_ID,
+      userId: BOB_UID,
+      authorId: BOB_UID,
+      author: "Bob Chen",
+      initials: "BC",
+      avatarTone: "violet",
+      body: "Count me in at Central Library!",
+      time: "just now",
+      anonymous: false,
+      createdAtMillis: Date.now() - 400,
+      createdAt: ts,
+      updatedAt: ts,
+    })
+  );
+
+  await assertSucceeds(
+    bobDb.collection("campuses").doc(CAMPUS_ID).collection("posts").doc("post-1").collection("contextNotes").doc("note-1").set({
+      id: "note-1",
+      postId: "post-1",
+      campusId: CAMPUS_ID,
+      userId: BOB_UID,
+      authorLabel: "Verified peer",
+      body: "Central library closes at 11 PM during midterms.",
+      helpfulUids: [],
+      createdAtMillis: Date.now() - 300,
+      createdAt: ts,
+      updatedAt: ts,
+    })
+  );
+
+  await assertSucceeds(
+    aliceDb.collection("customCampuses").doc("gec-raipur").set({
+      userId: ALICE_UID,
+      id: "gec-raipur",
+      name: "Government Engineering College Raipur",
+      shortName: "GEC Raipur",
+      location: "Raipur, CG",
+      cityCluster: "Raipur",
+      domain: "gecraipur.ac.in",
+      createdAt: ts,
+      updatedAt: ts,
+    })
+  );
 
   // Custom Hub creation & member join
   await assertSucceeds(
@@ -298,18 +420,18 @@ test("Shared campus posts & custom hubs allow multi-user collaboration while pro
   );
 });
 
-test("Two-party DMs isolate non-participants and enforce SafetyReport terminal lock", async () => {
+test("Two-party DM subcollection messages & admin-only SafetyReport resolution", async () => {
   const aliceDb = testEnv.authenticatedContext(ALICE_UID).firestore();
   const bobDb = testEnv.authenticatedContext(BOB_UID).firestore();
   const charlieDb = testEnv.authenticatedContext(CHARLIE_UID).firestore();
+  const adminDb = testEnv.authenticatedContext(ADMIN_UID, { admin: true }).firestore();
   const ts = new Date(Date.now() - 1000);
 
   await assertSucceeds(
-    aliceDb.collection("conversations").doc("chat-alice-bob").set(validConversation(ALICE_UID, BOB_UID))
+    aliceDb.collection("conversations").doc("chat-alice-bob").set(validConversation(ALICE_UID, BOB_UID, ts))
   );
 
-  // Bob (participant) can read & accept; Charlie (non-participant) cannot read or update
-  await assertSucceeds(bobDb.collection("conversations").doc("chat-alice-bob").get());
+  // Bob accepts & sends subcollection message; Charlie cannot read/write messages
   await assertSucceeds(
     bobDb.collection("conversations").doc("chat-alice-bob").update({
       accepted: true,
@@ -318,15 +440,22 @@ test("Two-party DMs isolate non-participants and enforce SafetyReport terminal l
       updatedAt: new Date(Date.now() - 200),
     })
   );
-  await assertFails(charlieDb.collection("conversations").doc("chat-alice-bob").get());
-  await assertFails(
-    charlieDb.collection("conversations").doc("chat-alice-bob").update({
-      accepted: true,
-      updatedAt: new Date(Date.now() - 100),
+  await assertSucceeds(
+    bobDb.collection("conversations").doc("chat-alice-bob").collection("messages").doc("msg-1").set({
+      id: "msg-1",
+      senderId: BOB_UID,
+      senderName: "Bob Chen",
+      body: "Hey, heading to SAC now!",
+      time: "now",
+      createdAtMillis: Date.now() - 150,
+      createdAt: ts,
     })
   );
+  await assertFails(
+    charlieDb.collection("conversations").doc("chat-alice-bob").collection("messages").get()
+  );
 
-  // Shared campus report & terminal lock
+  // Shared campus report: non-admin Bob CANNOT resolve or dismiss!
   await assertSucceeds(
     aliceDb.collection("campuses").doc(CAMPUS_ID).collection("reports").doc("rep-1").set({
       userId: ALICE_UID,
@@ -344,15 +473,22 @@ test("Two-party DMs isolate non-participants and enforce SafetyReport terminal l
     })
   );
 
-  await assertSucceeds(
+  await assertFails(
     bobDb.collection("campuses").doc(CAMPUS_ID).collection("reports").doc("rep-1").update({
+      status: "dismissed",
+      updatedAt: new Date(Date.now() - 300),
+    })
+  );
+
+  // Verified admin resolves once, then terminal status lock prevents flip-flop
+  await assertSucceeds(
+    adminDb.collection("campuses").doc(CAMPUS_ID).collection("reports").doc("rep-1").update({
       status: "actioned",
       updatedAt: new Date(Date.now() - 200),
     })
   );
-
   await assertFails(
-    aliceDb.collection("campuses").doc(CAMPUS_ID).collection("reports").doc("rep-1").update({
+    adminDb.collection("campuses").doc(CAMPUS_ID).collection("reports").doc("rep-1").update({
       status: "dismissed",
       updatedAt: new Date(Date.now() - 100),
     })

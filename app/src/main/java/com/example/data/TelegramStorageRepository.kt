@@ -1,6 +1,8 @@
 package com.example.data
 
 import android.content.Context
+import android.graphics.Bitmap
+import android.graphics.BitmapFactory
 import android.net.Uri
 import android.provider.OpenableColumns
 import com.example.BuildConfig
@@ -13,6 +15,7 @@ import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
 import kotlinx.serialization.json.longOrNull
 import java.io.BufferedOutputStream
+import java.io.ByteArrayOutputStream
 import java.io.DataOutputStream
 import java.net.HttpURLConnection
 import java.net.URL
@@ -31,9 +34,12 @@ class TelegramStorageRepository {
     companion object {
         const val MAX_PHOTO_BYTES = 10L * 1024L * 1024L
         const val MAX_VIDEO_BYTES = 20L * 1024L * 1024L
+        const val MAX_IMAGE_DIMENSION_PX = 1600
+        const val JPEG_QUALITY = 80
         private const val URL_CACHE_TTL_MS = 45L * 60L * 1000L
         private const val PLACEHOLDER_TOKEN = "YOUR_TELEGRAM_BOT_TOKEN"
         private const val PLACEHOLDER_CHAT_ID = "YOUR_TELEGRAM_CHANNEL_OR_CHAT_ID"
+        private const val PLACEHOLDER_PROXY = "YOUR_CLOUDFLARE_WORKER_PROXY_URL"
     }
 
     private data class CachedFileUrl(
@@ -46,6 +52,25 @@ class TelegramStorageRepository {
 
     private fun botToken(): String = BuildConfig.TELEGRAM_BOT_TOKEN.trim()
     private fun rawChatId(): String = BuildConfig.TELEGRAM_CHAT_ID.trim()
+    private fun rawProxyUrl(): String = runCatching { BuildConfig.TELEGRAM_PROXY_URL.trim() }.getOrDefault("")
+
+    fun normalizeProxyUrl(raw: String): String {
+        var clean = raw.trim().trim('"', '\'', '`', '<', '>', ' ').trimEnd('/')
+        if (clean.isBlank() || clean == PLACEHOLDER_PROXY) return ""
+        val markdownMatch = Regex("\\[(?:[^\\]]*)]\\((https?://[^)\\s]+)\\)").find(clean)
+        if (markdownMatch != null) {
+            clean = markdownMatch.groupValues[1].trim()
+        }
+        clean = clean.trimEnd('/')
+        listOf("/health", "/upload", "/file").forEach { suffix ->
+            if (clean.endsWith(suffix, ignoreCase = true)) {
+                clean = clean.dropLast(suffix.length).trimEnd('/')
+            }
+        }
+        return if (clean.startsWith("https://") || clean.startsWith("http://")) clean else ""
+    }
+
+    fun isProxyMode(): Boolean = normalizeProxyUrl(rawProxyUrl()).isNotBlank()
 
     fun normalizeChatId(raw: String): String {
         val trimmed = raw.trim()
@@ -68,6 +93,7 @@ class TelegramStorageRepository {
     fun chatId(): String = normalizeChatId(rawChatId())
 
     fun isConfigured(): Boolean {
+        if (isProxyMode()) return true
         val token = botToken()
         val chat = chatId()
         return token.isNotBlank() &&
@@ -76,12 +102,45 @@ class TelegramStorageRepository {
             chat != PLACEHOLDER_CHAT_ID
     }
 
+    fun invalidateUrl(fileId: String) {
+        if (fileId.isNotBlank()) {
+            resolvedUrlCache.remove(fileId)
+        }
+    }
+
+    internal fun putCachedUrlForTest(fileId: String, url: String, cachedAtMillis: Long = System.currentTimeMillis()) {
+        resolvedUrlCache[fileId] = CachedFileUrl(url, cachedAtMillis)
+    }
+
+    internal fun hasCachedUrl(fileId: String): Boolean = resolvedUrlCache.containsKey(fileId)
+
     suspend fun verifyConnection(): Result<String> = withContext(Dispatchers.IO) {
         if (!isConfigured()) {
             return@withContext Result.failure(
-                IllegalStateException("Telegram storage secrets are not configured in AI Studio Secrets.")
+                IllegalStateException("Cloud media backup is not configured yet for this build.")
             )
         }
+        val proxy = normalizeProxyUrl(rawProxyUrl())
+        if (proxy.isNotBlank()) {
+            return@withContext try {
+                val healthUrl = URL("$proxy/health")
+                val conn = (healthUrl.openConnection() as HttpURLConnection).apply {
+                    requestMethod = "GET"
+                    connectTimeout = 10_000
+                    readTimeout = 12_000
+                }
+                val code = conn.responseCode
+                conn.disconnect()
+                if (code in 200..299) {
+                    Result.success("Connected via secure media relay.")
+                } else {
+                    Result.failure(IllegalStateException("Media relay responded with status $code."))
+                }
+            } catch (e: Exception) {
+                Result.failure(IllegalStateException("Could not reach media relay: ${e.localizedMessage}"))
+            }
+        }
+
         val token = botToken()
         val targetChatId = chatId()
         var botHandle = ""
@@ -100,18 +159,18 @@ class TelegramStorageRepository {
 
             if (meCode !in 200..299) {
                 return@withContext Result.failure(
-                    IllegalStateException("Telegram bot token verification failed (HTTP $meCode). Check TELEGRAM_BOT_TOKEN.")
+                    IllegalStateException("Media credentials check failed ($meCode). Verify bot configuration.")
                 )
             }
             val meJson = json.parseToJsonElement(meBody).jsonObject
             if (meJson["ok"]?.jsonPrimitive?.booleanOrNull != true) {
                 val desc = meJson["description"]?.jsonPrimitive?.content ?: "Unauthorized"
-                return@withContext Result.failure(IllegalStateException("Telegram Bot rejected: $desc"))
+                return@withContext Result.failure(IllegalStateException("Media service rejected request: $desc"))
             }
             val meResult = meJson["result"]?.jsonObject
-            botHandle = meResult?.get("username")?.jsonPrimitive?.content?.let { "@$it" } ?: "Bot"
+            botHandle = meResult?.get("username")?.jsonPrimitive?.content?.let { "@$it" } ?: "MediaRelay"
         } catch (e: Exception) {
-            return@withContext Result.failure(IllegalStateException("Could not reach Telegram API: ${e.localizedMessage}"))
+            return@withContext Result.failure(IllegalStateException("Media service unreachable: ${e.localizedMessage}"))
         }
 
         try {
@@ -137,18 +196,18 @@ class TelegramStorageRepository {
                 val desc = chatJson?.get("description")?.jsonPrimitive?.content
                 val hint = when {
                     desc?.contains("chat not found", ignoreCase = true) == true ->
-                        "$botHandle verified, but chat '$targetChatId' was not found. Add the bot as an Administrator to your channel."
+                        "$botHandle verified, but destination '$targetChatId' was not found."
                     targetChatId.contains("t.me/+") || targetChatId.contains("joinchat") ->
-                        "$botHandle verified, but invite link was provided. Use numeric channel ID (-100...) or @public_handle."
+                        "$botHandle verified, but invite link was provided. Use numeric ID (-100...) or @public_handle."
                     !desc.isNullOrBlank() ->
                         "$botHandle verified, but channel error: $desc"
                     else ->
-                        "$botHandle verified, but cannot access chat '$targetChatId' (HTTP $chatCode)."
+                        "$botHandle verified, but cannot access '$targetChatId' ($chatCode)."
                 }
                 return@withContext Result.failure(IllegalStateException(hint))
             }
         } catch (e: Exception) {
-            return@withContext Result.success("$botHandle verified. Note: chat check timed out (${e.localizedMessage}).")
+            return@withContext Result.success("$botHandle verified. Channel check timed out (${e.localizedMessage}).")
         }
     }
 
@@ -172,6 +231,53 @@ class TelegramStorageRepository {
         return isVideo to sizeBytes
     }
 
+    fun compressBitmapToJpeg(bitmap: Bitmap, maxEdge: Int = MAX_IMAGE_DIMENSION_PX, quality: Int = JPEG_QUALITY): ByteArray {
+        val width = bitmap.width
+        val height = bitmap.height
+        val scaled = if (width > maxEdge || height > maxEdge) {
+            val ratio = maxEdge.toFloat() / maxOf(width, height).toFloat()
+            val targetW = (width * ratio).toInt().coerceAtLeast(1)
+            val targetH = (height * ratio).toInt().coerceAtLeast(1)
+            Bitmap.createScaledBitmap(bitmap, targetW, targetH, true)
+        } else {
+            bitmap
+        }
+        val out = ByteArrayOutputStream()
+        scaled.compress(Bitmap.CompressFormat.JPEG, quality, out)
+        if (scaled !== bitmap) {
+            scaled.recycle()
+        }
+        return out.toByteArray()
+    }
+
+    private fun compressImageUriToJpeg(context: Context, uri: Uri): ByteArray? {
+        return try {
+            val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+            context.contentResolver.openInputStream(uri)?.use { stream ->
+                BitmapFactory.decodeStream(stream, null, bounds)
+            }
+            if (bounds.outWidth <= 0 || bounds.outHeight <= 0) return null
+
+            var inSampleSize = 1
+            while ((bounds.outWidth / inSampleSize) > MAX_IMAGE_DIMENSION_PX * 2 ||
+                (bounds.outHeight / inSampleSize) > MAX_IMAGE_DIMENSION_PX * 2
+            ) {
+                inSampleSize *= 2
+            }
+
+            val decodeOpts = BitmapFactory.Options().apply { this.inSampleSize = inSampleSize }
+            val decoded = context.contentResolver.openInputStream(uri)?.use { stream ->
+                BitmapFactory.decodeStream(stream, null, decodeOpts)
+            } ?: return null
+
+            val bytes = compressBitmapToJpeg(decoded)
+            decoded.recycle()
+            bytes
+        } catch (_: Exception) {
+            null
+        }
+    }
+
     suspend fun uploadMedia(
         context: Context,
         uri: Uri,
@@ -179,27 +285,43 @@ class TelegramStorageRepository {
     ): Result<TelegramUploadResult> = withContext(Dispatchers.IO) {
         if (!isConfigured()) {
             return@withContext Result.failure(
-                IllegalStateException("Telegram storage secrets are not configured in AI Studio Secrets.")
+                IllegalStateException("Shared cloud media isn't configured in this build.")
             )
         }
 
+        val proxy = normalizeProxyUrl(rawProxyUrl())
         val token = botToken()
         val targetChatId = chatId()
         val (isVideo, queriedSize) = inspectMedia(context, uri)
         val capBytes = if (isVideo) MAX_VIDEO_BYTES else MAX_PHOTO_BYTES
-        if (queriedSize > capBytes) {
-            val mb = if (isVideo) 20 else 10
+
+        if (isVideo && queriedSize > capBytes) {
             return@withContext Result.failure(
-                IllegalArgumentException("${if (isVideo) "Video" else "Photo"} exceeds the $mb MB Telegram Bot API limit.")
+                IllegalArgumentException("Video exceeds the 20 MB upload limit.")
             )
         }
 
-        val mime = context.contentResolver.getType(uri)
-            ?.takeIf { it.isNotBlank() }
-            ?: if (isVideo) "video/mp4" else "image/jpeg"
+        val compressedPhotoBytes: ByteArray? = if (!isVideo) compressImageUriToJpeg(context, uri) else null
+        if (!isVideo && compressedPhotoBytes != null && compressedPhotoBytes.size > capBytes) {
+            return@withContext Result.failure(
+                IllegalArgumentException("Photo still exceeds 10 MB after compression.")
+            )
+        }
+        if (!isVideo && compressedPhotoBytes == null && queriedSize > capBytes) {
+            return@withContext Result.failure(
+                IllegalArgumentException("Photo exceeds the 10 MB upload limit.")
+            )
+        }
+
+        val mime = when {
+            isVideo -> context.contentResolver.getType(uri)?.takeIf { it.isNotBlank() } ?: "video/mp4"
+            compressedPhotoBytes != null -> "image/jpeg"
+            else -> context.contentResolver.getType(uri)?.takeIf { it.isNotBlank() } ?: "image/jpeg"
+        }
         val ext = when {
             isVideo && mime.contains("webm") -> "webm"
             isVideo -> "mp4"
+            compressedPhotoBytes != null -> "jpg"
             mime.contains("png") -> "png"
             mime.contains("webp") -> "webp"
             else -> "jpg"
@@ -212,7 +334,11 @@ class TelegramStorageRepository {
 
         var connection: HttpURLConnection? = null
         try {
-            val url = URL("https://api.telegram.org/bot$token/$endpoint")
+            val url = if (proxy.isNotBlank()) {
+                URL("$proxy/upload/$endpoint")
+            } else {
+                URL("https://api.telegram.org/bot$token/$endpoint")
+            }
             connection = (url.openConnection() as HttpURLConnection).apply {
                 requestMethod = "POST"
                 doInput = true
@@ -232,7 +358,9 @@ class TelegramStorageRepository {
                     out.writeBytes(lineEnd)
                 }
 
-                writeFormField("chat_id", targetChatId)
+                if (proxy.isBlank()) {
+                    writeFormField("chat_id", targetChatId)
+                }
                 if (caption.isNotBlank()) {
                     writeFormField("caption", caption.take(900))
                 }
@@ -246,23 +374,27 @@ class TelegramStorageRepository {
                 )
                 out.writeBytes("Content-Type: $mime$lineEnd$lineEnd")
 
-                val input = context.contentResolver.openInputStream(uri)
-                    ?: return@withContext Result.failure(IllegalStateException("Unable to read selected media file."))
+                if (compressedPhotoBytes != null) {
+                    out.write(compressedPhotoBytes)
+                } else {
+                    val input = context.contentResolver.openInputStream(uri)
+                        ?: return@withContext Result.failure(IllegalStateException("Unable to read selected media file."))
 
-                input.use { stream ->
-                    val buffer = ByteArray(16 * 1024)
-                    var totalWritten = 0L
-                    while (true) {
-                        val read = stream.read(buffer)
-                        if (read <= 0) break
-                        totalWritten += read
-                        if (totalWritten > capBytes) {
-                            val mb = if (isVideo) 20 else 10
-                            return@withContext Result.failure(
-                                IllegalArgumentException("${if (isVideo) "Video" else "Photo"} exceeds the $mb MB Telegram Bot API limit.")
-                            )
+                    input.use { stream ->
+                        val buffer = ByteArray(16 * 1024)
+                        var totalWritten = 0L
+                        while (true) {
+                            val read = stream.read(buffer)
+                            if (read <= 0) break
+                            totalWritten += read
+                            if (totalWritten > capBytes) {
+                                val mb = if (isVideo) 20 else 10
+                                return@withContext Result.failure(
+                                    IllegalArgumentException("${if (isVideo) "Video" else "Photo"} exceeds the $mb MB upload limit.")
+                                )
+                            }
+                            out.write(buffer, 0, read)
                         }
-                        out.write(buffer, 0, read)
                     }
                 }
 
@@ -283,39 +415,34 @@ class TelegramStorageRepository {
             if (code !in 200..299) {
                 val friendly = when {
                     rawDesc?.contains("chat not found", ignoreCase = true) == true ->
-                        "Chat not found. Add your bot as an Administrator to the channel ($targetChatId)."
-                    rawDesc?.contains("bot was blocked", ignoreCase = true) == true ->
-                        "The Telegram bot was blocked by the destination chat ($targetChatId)."
+                        "Media destination channel not found."
                     rawDesc?.contains("Unauthorized", ignoreCase = true) == true ->
-                        "Telegram bot token is unauthorized. Check TELEGRAM_BOT_TOKEN in Secrets."
-                    targetChatId.contains("t.me/+") || targetChatId.contains("joinchat") ->
-                        "Private invite links cannot be used directly as chat_id. Use numeric ID (-100...) or @public_handle."
+                        "Media credentials rejected. Please refresh your configuration."
                     !rawDesc.isNullOrBlank() ->
-                        "Telegram upload failed (HTTP $code): $rawDesc"
+                        "Media upload failed: $rawDesc"
                     else ->
-                        "Telegram upload failed (HTTP $code). Verify bot permissions and chat ID."
+                        "Media upload failed (status $code). Please retry."
                 }
                 return@withContext Result.failure(IllegalStateException(friendly))
             }
 
             if (root == null) {
-                return@withContext Result.failure(IllegalStateException("Empty Telegram response."))
+                return@withContext Result.failure(IllegalStateException("Empty media server response."))
             }
 
             val ok = root["ok"]?.jsonPrimitive?.booleanOrNull == true
             if (!ok) {
-                val desc = rawDesc ?: "Telegram rejected media upload."
-                return@withContext Result.failure(IllegalStateException(desc))
+                return@withContext Result.failure(IllegalStateException(rawDesc ?: "Media server rejected upload."))
             }
 
             val resultObj = root["result"]?.jsonObject
-                ?: return@withContext Result.failure(IllegalStateException("Missing Telegram result payload."))
+                ?: return@withContext Result.failure(IllegalStateException("Missing media result payload."))
             val messageId = resultObj["message_id"]?.jsonPrimitive?.longOrNull ?: 0L
 
             if (isVideo) {
                 val videoObj = resultObj["video"]?.jsonObject
                     ?: resultObj["document"]?.jsonObject
-                    ?: return@withContext Result.failure(IllegalStateException("Telegram did not return a video file_id."))
+                    ?: return@withContext Result.failure(IllegalStateException("No video reference returned."))
                 val fileId = videoObj["file_id"]?.jsonPrimitive?.content.orEmpty()
                 val thumbId = (videoObj["thumbnail"] ?: videoObj["thumb"])
                     ?.jsonObject
@@ -323,7 +450,7 @@ class TelegramStorageRepository {
                     ?.jsonPrimitive
                     ?.content
                 if (fileId.isBlank()) {
-                    return@withContext Result.failure(IllegalStateException("Empty Telegram video file_id."))
+                    return@withContext Result.failure(IllegalStateException("Empty video reference returned."))
                 }
                 Result.success(
                     TelegramUploadResult(
@@ -340,7 +467,7 @@ class TelegramStorageRepository {
                     ?: resultObj["document"]?.jsonObject?.get("file_id")?.jsonPrimitive?.content
                     ?: ""
                 if (fileId.isBlank()) {
-                    return@withContext Result.failure(IllegalStateException("Empty Telegram photo file_id."))
+                    return@withContext Result.failure(IllegalStateException("Empty photo reference returned."))
                 }
                 Result.success(
                     TelegramUploadResult(
@@ -352,21 +479,33 @@ class TelegramStorageRepository {
                 )
             }
         } catch (e: Exception) {
-            Result.failure(IllegalStateException(e.localizedMessage ?: "Telegram media upload failed."))
+            Result.failure(IllegalStateException(e.localizedMessage ?: "Media upload failed."))
         } finally {
             connection?.disconnect()
         }
     }
 
-    suspend fun resolveFileUrl(fileId: String): Result<String> = withContext(Dispatchers.IO) {
+    suspend fun resolveFileUrl(fileId: String, forceRefresh: Boolean = false): Result<String> = withContext(Dispatchers.IO) {
         if (fileId.isBlank() || !isConfigured()) {
-            return@withContext Result.failure(IllegalStateException("Telegram media resolution unavailable."))
+            return@withContext Result.failure(IllegalStateException("Media playback unavailable."))
         }
 
         val now = System.currentTimeMillis()
-        val cached = resolvedUrlCache[fileId]
-        if (cached != null && now - cached.cachedAtMillis < URL_CACHE_TTL_MS) {
-            return@withContext Result.success(cached.url)
+        if (!forceRefresh) {
+            val cached = resolvedUrlCache[fileId]
+            if (cached != null && now - cached.cachedAtMillis < URL_CACHE_TTL_MS) {
+                return@withContext Result.success(cached.url)
+            }
+        } else {
+            resolvedUrlCache.remove(fileId)
+        }
+
+        val proxy = normalizeProxyUrl(rawProxyUrl())
+        if (proxy.isNotBlank()) {
+            val encodedId = URLEncoder.encode(fileId, "UTF-8")
+            val proxiedUrl = "$proxy/file?file_id=$encodedId"
+            resolvedUrlCache[fileId] = CachedFileUrl(proxiedUrl, now)
+            return@withContext Result.success(proxiedUrl)
         }
 
         val token = botToken()
@@ -385,21 +524,21 @@ class TelegramStorageRepository {
                 ?.use { it.readText() }
                 .orEmpty()
             if (code !in 200..299) {
-                return@withContext Result.failure(IllegalStateException("Telegram getFile failed (HTTP $code)."))
+                return@withContext Result.failure(IllegalStateException("Could not load media (status $code)."))
             }
             val root = json.parseToJsonElement(bodyText).jsonObject
             if (root["ok"]?.jsonPrimitive?.booleanOrNull != true) {
-                return@withContext Result.failure(IllegalStateException("Telegram getFile returned not ok."))
+                return@withContext Result.failure(IllegalStateException("Media link expired or unavailable."))
             }
             val filePath = root["result"]?.jsonObject?.get("file_path")?.jsonPrimitive?.content.orEmpty()
             if (filePath.isBlank()) {
-                return@withContext Result.failure(IllegalStateException("Telegram returned an empty file_path."))
+                return@withContext Result.failure(IllegalStateException("Media path unavailable."))
             }
             val fullUrl = "https://api.telegram.org/file/bot$token/$filePath"
             resolvedUrlCache[fileId] = CachedFileUrl(fullUrl, now)
             Result.success(fullUrl)
         } catch (e: Exception) {
-            Result.failure(IllegalStateException(e.localizedMessage ?: "Failed to resolve Telegram media."))
+            Result.failure(IllegalStateException(e.localizedMessage ?: "Failed to load media."))
         } finally {
             connection?.disconnect()
         }

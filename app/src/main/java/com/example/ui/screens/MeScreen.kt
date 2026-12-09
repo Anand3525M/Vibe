@@ -29,11 +29,13 @@ import androidx.compose.material.icons.outlined.RemoveCircleOutline
 import androidx.compose.material.icons.outlined.Shield
 import androidx.compose.material.icons.outlined.VerifiedUser
 import androidx.compose.material.icons.rounded.Check
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Surface
+import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
@@ -83,31 +85,44 @@ fun MeScreen(
     val displayedProfile = if (isOwnProfile) {
         state.profile
     } else {
-        state.campusProfiles.firstOrNull { it.id == viewedStudentId }
+        state.discoverableStudents.firstOrNull { it.id == viewedStudentId }
+            ?: state.campusProfiles.firstOrNull { it.id == viewedStudentId }
             ?: SeedData.STUDENTS.firstOrNull { it.id == viewedStudentId }
             ?: state.profile
     }
 
     var page by remember(viewedStudentId) { mutableStateOf(MeSubPage.Profile) }
     var editing by remember { mutableStateOf(false) }
+    var ageConfirmDialogOpen by remember { mutableStateOf(false) }
 
     BackHandler(enabled = page != MeSubPage.Profile || editing) {
         editing = false
         page = MeSubPage.Profile
     }
 
-    var nameDraft by remember(displayedProfile) { mutableStateOf(displayedProfile.name) }
-    var pseudonymDraft by remember(displayedProfile) { mutableStateOf(displayedProfile.pseudonym) }
-    var majorDraft by remember(displayedProfile) { mutableStateOf(displayedProfile.major) }
-    var yearDraft by remember(displayedProfile) { mutableStateOf(displayedProfile.year) }
-    var bioDraft by remember(displayedProfile) { mutableStateOf(displayedProfile.bio) }
-    var lookingForDraft by remember(displayedProfile) { mutableStateOf(displayedProfile.lookingFor) }
-    var handleDraft by remember(displayedProfile) { mutableStateOf(displayedProfile.handle) }
-    var toneDraft by remember(displayedProfile) { mutableStateOf(displayedProfile.avatarTone) }
-    var interestsDraft by remember(displayedProfile) { mutableStateOf(displayedProfile.interests.toSet()) }
+    var nameDraft by remember(displayedProfile.id, editing) { mutableStateOf(displayedProfile.name) }
+    var pseudonymDraft by remember(displayedProfile.id, editing) { mutableStateOf(displayedProfile.pseudonym) }
+    var majorDraft by remember(displayedProfile.id, editing) { mutableStateOf(displayedProfile.major) }
+    var yearDraft by remember(displayedProfile.id, editing) { mutableStateOf(displayedProfile.year) }
+    var bioDraft by remember(displayedProfile.id, editing) { mutableStateOf(displayedProfile.bio) }
+    var lookingForDraft by remember(displayedProfile.id, editing) { mutableStateOf(displayedProfile.lookingFor) }
+    var intentDraft by remember(displayedProfile.id, editing) { mutableStateOf(displayedProfile.intent) }
+    var handleDraft by remember(displayedProfile.id, editing) { mutableStateOf(displayedProfile.handle) }
+    var toneDraft by remember(displayedProfile.id, editing) { mutableStateOf(displayedProfile.avatarTone) }
+    var interestsDraft by remember(displayedProfile.id, editing) { mutableStateOf(displayedProfile.interests.toSet()) }
 
-    val studentPosts = remember(state.visiblePosts, displayedProfile.id) {
-        state.visiblePosts.filter { !it.anonymous && it.authorId == displayedProfile.id }
+    val studentPosts = remember(state.visiblePosts, displayedProfile.id, displayedProfile.handle, isOwnProfile) {
+        state.visiblePosts.filter { post ->
+            if (post.anonymous) {
+                false
+            } else if (isOwnProfile) {
+                !SeedData.isStarterSeededPostId(post.id) && post.authorId == displayedProfile.id
+            } else {
+                val starterAuthor = SeedData.resolveSeededAuthor(post)
+                (starterAuthor?.id ?: post.authorId) == displayedProfile.id ||
+                    (SeedData.isStarterSeededPostId(post.id) && post.handle.equals(displayedProfile.handle, ignoreCase = true))
+            }
+        }
     }
 
     Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.TopCenter) {
@@ -219,7 +234,11 @@ fun MeScreen(
                                         modifier = Modifier.size(16.dp)
                                     )
                                     Text(
-                                        text = if (state.campusVerified) "Verified campus · ${displayedProfile.pseudonym}" else "Unverified campus",
+                                        text = if (state.campusVerified) {
+                                            "Verified campus · ${displayedProfile.cityCluster} cluster · ${displayedProfile.pseudonym}"
+                                        } else {
+                                            "${displayedProfile.cityCluster} cluster · ${displayedProfile.pseudonym}"
+                                        },
                                         style = MaterialTheme.typography.labelLarge,
                                         color = scheme.onPrimaryContainer
                                     )
@@ -279,7 +298,7 @@ fun MeScreen(
                                         modifier = Modifier.size(18.dp)
                                     )
                                     Text(
-                                        text = "Profile edits sync live to your Cloud Firestore campus card. Your email stays private.",
+                                        text = "Profile edits sync live across your campus card. Your email stays strictly private.",
                                         style = MaterialTheme.typography.labelMedium,
                                         color = scheme.onSurfaceVariant,
                                         modifier = Modifier.weight(1f)
@@ -334,7 +353,7 @@ fun MeScreen(
                                     modifier = Modifier.fillMaxWidth().testTag("me_blocks_button")
                                 )
                                 VibeButton(
-                                    label = if (state.testingTelegram) "Testing Telegram…" else "Test Telegram connection",
+                                    label = if (state.testingTelegram) "Checking media relay…" else "Check cloud media backup",
                                     icon = Icons.Outlined.PermMedia,
                                     variant = VibeButtonVariant.Tonal,
                                     enabled = !state.testingTelegram,
@@ -365,7 +384,7 @@ fun MeScreen(
                 item(key = "around_campus_heading") {
                     SectionHeading(
                         title = "Around campus",
-                        detail = "Posts shared with your profile",
+                        detail = if (isOwnProfile) "Posts shared with your profile" else "Posts by ${displayedProfile.firstName}",
                         modifier = Modifier.padding(horizontal = 18.dp)
                     )
                 }
@@ -385,8 +404,12 @@ fun MeScreen(
                         PostCard(
                             post = post,
                             voted = state.isPostVoted(post),
+                            shouldBlur = state.shouldShowBlurred(post),
                             mediaUrls = state.mediaUrls,
                             onEnsureMediaUrl = { viewModel.ensureTelegramMediaUrl(it) },
+                            onRefreshMediaUrl = { viewModel.refreshTelegramMediaUrl(it) },
+                            onReveal = { viewModel.revealPostForSession(post.id) },
+                            onHideSensitive = { viewModel.hidePostForSession(post.id) },
                             onVote = { viewModel.toggleVote(post.id) },
                             onOpen = { onOpenPost(post.id) },
                             onProfile = {},
@@ -455,6 +478,13 @@ fun MeScreen(
                                 }
                             }
 
+                            Text("Looking for intent", style = MaterialTheme.typography.labelLarge, color = scheme.onSurface)
+                            FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                                SeedData.INTENT_OPTIONS.filter { it != "All" }.forEach { opt ->
+                                    VibeChip(label = opt, selected = intentDraft == opt, onClick = { intentDraft = opt })
+                                }
+                            }
+
                             Text("Choose at least 3 interests (${interestsDraft.size})", style = MaterialTheme.typography.labelLarge, color = scheme.onSurface)
                             FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                                 SeedData.INTEREST_OPTIONS.forEach { item ->
@@ -479,7 +509,7 @@ fun MeScreen(
                                     label = "Save profile",
                                     icon = Icons.Rounded.Check,
                                     onClick = {
-                                        viewModel.saveProfile(
+                                        val saved = viewModel.saveProfile(
                                             name = nameDraft,
                                             pseudonym = pseudonymDraft,
                                             major = majorDraft,
@@ -488,26 +518,89 @@ fun MeScreen(
                                             lookingFor = lookingForDraft,
                                             handle = handleDraft,
                                             avatarTone = toneDraft,
-                                            interests = interestsDraft.toList()
+                                            interests = interestsDraft.toList(),
+                                            intent = intentDraft,
                                         )
-                                        editing = false
+                                        if (saved) editing = false
                                     },
-                                    modifier = Modifier.weight(1f)
+                                    modifier = Modifier.weight(1f).testTag("save_profile_button")
                                 )
                             }
                         }
                     }
                 }
             } else if (page == MeSubPage.Safety) {
+                item(key = "safety_toggles") {
+                    GlassCard(modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp)) {
+                        Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                            SectionHeading(title = "Content & privacy controls", detail = "After-Dark blur, lockscreen discretion & alerts")
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(12.dp)
+                            ) {
+                                Column(modifier = Modifier.weight(1f)) {
+                                    Text("Display sensitive / 18+ After-Dark media", style = MaterialTheme.typography.labelLarge, color = scheme.onSurface)
+                                    Text(
+                                        text = if (state.showSensitiveMedia) "Auto-showing sensitive posts (After-Dark stays screenshot-blocked)." else "Blurred by default until you tap View.",
+                                        style = MaterialTheme.typography.labelMedium,
+                                        color = scheme.onSurfaceVariant
+                                    )
+                                }
+                                Switch(
+                                    checked = state.showSensitiveMedia,
+                                    onCheckedChange = { checked ->
+                                        if (checked && !state.age18Confirmed) {
+                                            ageConfirmDialogOpen = true
+                                        } else {
+                                            viewModel.setShowSensitiveMedia(checked, state.age18Confirmed || checked)
+                                        }
+                                    },
+                                    modifier = Modifier.testTag("toggle_sensitive_media")
+                                )
+                            }
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(12.dp)
+                            ) {
+                                Column(modifier = Modifier.weight(1f)) {
+                                    Text("Discreet lockscreen notifications", style = MaterialTheme.typography.labelLarge, color = scheme.onSurface)
+                                    Text("Hides message text & After-Dark details from your lockscreen.", style = MaterialTheme.typography.labelMedium, color = scheme.onSurfaceVariant)
+                                }
+                                Switch(
+                                    checked = state.discreetNotifications,
+                                    onCheckedChange = { viewModel.setDiscreetNotifications(it) },
+                                    modifier = Modifier.testTag("toggle_discreet_notifications")
+                                )
+                            }
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(12.dp)
+                            ) {
+                                Column(modifier = Modifier.weight(1f)) {
+                                    Text("Background message & reply alerts", style = MaterialTheme.typography.labelLarge, color = scheme.onSurface)
+                                    Text("Checks for unread campus replies cleanly in the background.", style = MaterialTheme.typography.labelMedium, color = scheme.onSurfaceVariant)
+                                }
+                                Switch(
+                                    checked = state.notificationsEnabled,
+                                    onCheckedChange = { viewModel.setNotificationsEnabled(it) },
+                                    modifier = Modifier.testTag("toggle_notifications_enabled")
+                                )
+                            }
+                        }
+                    }
+                }
                 item(key = "safety_facts") {
                     GlassCard(modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp)) {
                         Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
                             SectionHeading(title = "Privacy, plainly", detail = "How Vibe handles identity, media, and moderation")
-                            SafetyFact("Campus email gate", "Communities require a .edu, .ac.in, or @coet.in campus domain. Your email is strictly private in your account document.")
-                            SafetyFact("Zero-PII discovery", "Discover cards show only your pseudonym, major, year, looking-for, and shared interests until you connect.")
-                            SafetyFact("Progressive 3-stage reveal", "Chats start masked. Stage 2 unlocks after >=5 balanced messages with mutual opt-in; Stage 3 after 20+ messages or mutual opt-in.")
-                            SafetyFact("Telegram media & Photo Picker", "Photos (<=10 MB) and videos (<=20 MB) use Android's zero-permission Photo Picker and Telegram channel storage; Vibes auto-expire after 1–24 hours.")
-                            SafetyFact("3-report auto-hide", "Three distinct authenticated student reports reversibly hide an item into the moderation queue rather than auto-banning.")
+                            SafetyFact("Pan-India City Cluster + Optional Badge", "Every Indian college joins via instant City Cluster. Students with .ac.in, .edu.in, or .edu emails can also unlock a Verified College Badge.")
+                            SafetyFact("Zero-PII discovery & anti-doxx shield", "Discover cards show only your pseudonym, branch, intent, and shared interests. Phone numbers, UPI IDs, and WhatsApp links are blocked.")
+                            SafetyFact("Mutual-consent 3-stage reveal", "Chats start masked with screenshot protection active. Mutual consent from both students is required for every reveal stage (no automatic message-count reveal).")
+                            SafetyFact("Compressed media & Photo Picker", "Photos are compressed client-side and videos (<=20 MB) use Android's zero-permission Photo Picker; Vibes auto-expire in 1–48h.")
+                            SafetyFact("3-report auto-hide & verified moderators", "Three distinct student reports reversibly hide an item. Final moderation actions are restricted to verified moderators.")
                         }
                     }
                 }
@@ -535,18 +628,26 @@ fun MeScreen(
                                     color = scheme.onSurfaceVariant
                                 )
                                 if (report.status in listOf("pending", "under_review")) {
-                                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                                        VibeButton(
-                                            label = "Action",
-                                            variant = VibeButtonVariant.Tonal,
-                                            onClick = { viewModel.updateReportStatus(report.id, "actioned") },
-                                            modifier = Modifier.weight(1f)
-                                        )
-                                        VibeButton(
-                                            label = "Dismiss",
-                                            variant = VibeButtonVariant.Outline,
-                                            onClick = { viewModel.updateReportStatus(report.id, "dismissed") },
-                                            modifier = Modifier.weight(1f)
+                                    if (state.isAdmin) {
+                                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                            VibeButton(
+                                                label = "Action",
+                                                variant = VibeButtonVariant.Tonal,
+                                                onClick = { viewModel.updateReportStatus(report.id, "actioned") },
+                                                modifier = Modifier.weight(1f)
+                                            )
+                                            VibeButton(
+                                                label = "Dismiss",
+                                                variant = VibeButtonVariant.Outline,
+                                                onClick = { viewModel.updateReportStatus(report.id, "dismissed") },
+                                                modifier = Modifier.weight(1f)
+                                            )
+                                        }
+                                    } else {
+                                        Text(
+                                            text = "Auto-hides at 3 reports · Locked to verified moderators",
+                                            style = MaterialTheme.typography.labelMedium,
+                                            color = scheme.primary
                                         )
                                     }
                                 }
@@ -589,6 +690,36 @@ fun MeScreen(
                 }
             }
         }
+    }
+
+    if (ageConfirmDialogOpen) {
+        AlertDialog(
+            onDismissRequest = { ageConfirmDialogOpen = false },
+            containerColor = scheme.surfaceContainer,
+            title = { Text("Confirm 18+ to auto-reveal") },
+            text = {
+                Text(
+                    "After-Dark & sensitive campus posts stay blurred by default. Confirm you are 18+ to show them without tapping View. Screenshot protection remains active inside After-Dark."
+                )
+            },
+            confirmButton = {
+                VibeButton(
+                    label = "I am 18+ · Enable",
+                    onClick = {
+                        viewModel.setShowSensitiveMedia(enabled = true, confirmed18 = true)
+                        ageConfirmDialogOpen = false
+                    },
+                    modifier = Modifier.testTag("confirm_18_plus_button")
+                )
+            },
+            dismissButton = {
+                VibeButton(
+                    label = "Keep blurred",
+                    variant = VibeButtonVariant.Outline,
+                    onClick = { ageConfirmDialogOpen = false }
+                )
+            }
+        )
     }
 }
 

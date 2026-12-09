@@ -2,24 +2,45 @@
   "entities": {
     "UserWorkspace": {
       "title": "UserWorkspace",
-      "description": "Authenticated student private workspace containing PII email, onboarding flags, personal votes, and hub memberships.",
+      "description": "Authenticated student private workspace containing PII email, onboarding flags, sensitivity preferences, personal votes, and hub memberships.",
       "type": "object",
       "properties": {
         "userId": { "type": "string", "description": "Authenticated Google user UID." },
         "campusId": { "type": "string", "description": "Active campus identifier." },
         "finishedOnboarding": { "type": "boolean", "description": "Whether onboarding has been completed." },
-        "campusVerified": { "type": "boolean", "description": "Whether campus email format was verified." },
+        "campusVerified": { "type": "boolean", "description": "Whether campus email domain badge was verified." },
+        "cityClusterVerified": { "type": "boolean", "description": "Whether instant city cluster access is active." },
+        "cityCluster": { "type": "string", "description": "Active Pan-India city cluster name." },
+        "showSensitiveMedia": { "type": "boolean", "description": "User opt-in preference to auto-unblur 18+ / sensitive media." },
+        "age18Confirmed": { "type": "boolean", "description": "Whether user confirmed 18+ age gate for sensitive media toggle." },
+        "discreetNotifications": { "type": "boolean", "description": "Mask preview text on lockscreen notifications." },
+        "notificationsEnabled": { "type": "boolean", "description": "Enable background notification polling." },
         "bannerDismissed": { "type": "boolean", "description": "Whether the status disclosure banner was dismissed." },
         "profile": {
           "type": "object",
-          "description": "Student profile map containing id, name, pseudonym, initials, handle, year, major, bio, lookingFor, campus, campusId, email, avatarTone, interests, activity."
+          "description": "Student profile map containing id, name, pseudonym, initials, handle, year, major, bio, lookingFor, campus, campusId, cityCluster, intent, gender, lookingForGender, email, avatarTone, interests, activity."
         },
         "votedPostIds": { "type": "array", "description": "Upvoted post IDs (up to 500)." },
         "joinedHubIds": { "type": "array", "description": "Joined hub IDs (up to 50)." },
-        "createdAt": { "type": "string", "format": "date-time", "description": "Server timestamp of workspace creation (FieldValue.serverTimestamp())." },
-        "updatedAt": { "type": "string", "format": "date-time", "description": "Server timestamp of last update (FieldValue.serverTimestamp())." }
+        "createdAt": { "type": "string", "format": "date-time", "description": "Server timestamp of workspace creation." },
+        "updatedAt": { "type": "string", "format": "date-time", "description": "Server timestamp of last update." }
       },
       "required": ["userId", "campusId", "finishedOnboarding", "campusVerified", "bannerDismissed", "profile", "votedPostIds", "joinedHubIds", "createdAt", "updatedAt"]
+    },
+    "PrivatePostRef": {
+      "title": "PrivatePostRef",
+      "description": "Zero-knowledge ownership record stored strictly under /users/{uid}/privatePosts so anonymous posts/comments omit public UIDs.",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string" },
+        "campusId": { "type": "string" },
+        "postId": { "type": "string" },
+        "parentPostId": { "type": "string" },
+        "targetType": { "type": "string", "enum": ["post", "comment"] },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["userId", "campusId", "postId", "targetType", "createdAt", "updatedAt"]
     },
     "BlockedItem": {
       "title": "BlockedItem",
@@ -34,13 +55,31 @@
       },
       "required": ["userId", "kind", "label", "createdAt", "updatedAt"]
     },
+    "CustomCampus": {
+      "title": "CustomCampus",
+      "description": "Student-contributed Indian college entry linked to a regional city cluster.",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string" },
+        "id": { "type": "string" },
+        "name": { "type": "string" },
+        "shortName": { "type": "string" },
+        "location": { "type": "string" },
+        "cityCluster": { "type": "string" },
+        "domain": { "type": "string" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["userId", "id", "name", "shortName", "location", "cityCluster", "domain", "createdAt", "updatedAt"]
+    },
     "CampusProfile": {
       "title": "CampusProfile",
       "description": "Public campus student card for Discover without PII (email is never stored here).",
       "type": "object",
       "properties": {
-        "userId": { "type": "string", "description": "Owner or seeder UID." },
+        "userId": { "type": "string", "description": "Owner UID." },
         "campusId": { "type": "string", "description": "Campus identifier." },
+        "cityCluster": { "type": "string", "description": "City cluster for regional discovery." },
         "name": { "type": "string", "description": "Display name (hidden until Stage 3)." },
         "pseudonym": { "type": "string", "description": "Stage 1 masked pseudonym." },
         "initials": { "type": "string", "description": "Avatar initials." },
@@ -49,11 +88,15 @@
         "major": { "type": "string", "description": "Course or major." },
         "bio": { "type": "string", "description": "Short bio." },
         "lookingFor": { "type": "string", "description": "What connections the student is looking for." },
+        "intent": { "type": "string", "description": "Primary intent category." },
+        "gender": { "type": "string", "description": "Optional gender identity." },
+        "lookingForGender": { "type": "string", "description": "Optional match preference." },
         "avatarTone": { "type": "string", "enum": ["violet", "deep", "slate"], "description": "Avatar tone key." },
         "interests": { "type": "array", "description": "Interest tags." },
         "activity": { "type": "string", "description": "Recent campus highlight." },
         "campusVerified": { "type": "boolean", "description": "Whether campus email domain check passed." },
-        "seeded": { "type": "boolean", "description": "Whether this is a starter campus profile." },
+        "cityClusterVerified": { "type": "boolean", "description": "Whether student joined via instant city cluster." },
+        "seeded": { "type": "boolean", "description": "Always false for user-created docs." },
         "createdAt": { "type": "string", "format": "date-time", "description": "Server creation timestamp." },
         "updatedAt": { "type": "string", "format": "date-time", "description": "Server update timestamp." }
       },
@@ -61,12 +104,13 @@
     },
     "VibePost": {
       "title": "VibePost",
-      "description": "Live campus Pulse post shared across users in the same campus.",
+      "description": "Live campus Pulse post shared across users in the same campus. Anonymous posts store userId='anonymous' and authorId='anon'.",
       "type": "object",
       "properties": {
-        "userId": { "type": "string", "description": "Authenticated author UID." },
+        "userId": { "type": "string", "description": "Authenticated author UID or 'anonymous'." },
         "campusId": { "type": "string", "description": "Campus identifier." },
-        "authorId": { "type": "string", "description": "Author profile ID or masked author identifier." },
+        "cityCluster": { "type": "string", "description": "Optional city cluster identifier." },
+        "authorId": { "type": "string", "description": "Author UID or 'anon' when masked." },
         "author": { "type": "string", "description": "Displayed author name or Anonymous student." },
         "initials": { "type": "string", "description": "Avatar initials or '?' when masked." },
         "handle": { "type": "string", "description": "Public handle or masked." },
@@ -76,14 +120,18 @@
         "tag": { "type": "string", "description": "Campus feed category tag." },
         "upvotes": { "type": "integer", "description": "Upvote count." },
         "upvotedBy": { "type": "array", "description": "UIDs of students who upvoted this post." },
-        "comments": { "type": "array", "description": "Comments and nested replies." },
+        "comments": { "type": "array", "description": "Legacy inline comments fallback (new comments use /comments subcollection)." },
+        "commentCount": { "type": "integer", "description": "Atomic counter of subcollection comments." },
         "hubIds": { "type": "array", "description": "Associated hub IDs." },
         "anonymous": { "type": "boolean", "description": "Whether identity is masked on feed." },
         "alias": { "type": "string", "description": "Optional masked alias." },
+        "sensitivityLevel": { "type": "string", "enum": ["none", "sensitive", "adult_18", "distressing"], "description": "X-style sensitivity warning classification." },
+        "blurReason": { "type": "string", "description": "Human-readable content warning badge." },
+        "hiddenByModeration": { "type": "boolean", "description": "Set by admin moderation." },
         "media": { "type": "string", "description": "Optional preset campus artwork key." },
-        "customMediaUri": { "type": "string", "description": "Optional fallback Photo Picker URI." },
-        "telegramFileId": { "type": "string", "description": "Optional permanent Telegram Bot API file_id for photos or videos." },
-        "telegramThumbFileId": { "type": "string", "description": "Optional Telegram thumbnail file_id for video previews." },
+        "customMediaUri": { "type": "string", "description": "Optional local preview URI." },
+        "telegramFileId": { "type": "string", "description": "Optional Telegram file_id for photos or videos." },
+        "telegramThumbFileId": { "type": "string", "description": "Optional Telegram thumbnail file_id." },
         "telegramMessageId": { "type": "integer", "description": "Optional Telegram channel message ID." },
         "mediaType": { "type": "string", "enum": ["image", "video"], "description": "Optional attached media type." },
         "reaction": { "type": "string", "description": "Optional reaction label." },
@@ -93,23 +141,83 @@
       },
       "required": ["userId", "campusId", "authorId", "author", "initials", "handle", "avatarTone", "time", "body", "tag", "upvotes", "upvotedBy", "comments", "hubIds", "anonymous", "createdAtMillis", "createdAt", "updatedAt"]
     },
+    "PostComment": {
+      "title": "PostComment",
+      "description": "Server-ordered subcollection comment/reply on a Pulse post.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string" },
+        "postId": { "type": "string" },
+        "campusId": { "type": "string" },
+        "userId": { "type": "string" },
+        "authorId": { "type": "string" },
+        "author": { "type": "string" },
+        "initials": { "type": "string" },
+        "avatarTone": { "type": "string", "enum": ["violet", "deep", "slate"] },
+        "body": { "type": "string" },
+        "time": { "type": "string" },
+        "anonymous": { "type": "boolean" },
+        "parentCommentId": { "type": "string" },
+        "hiddenByModeration": { "type": "boolean" },
+        "createdAtMillis": { "type": "integer" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "postId", "campusId", "userId", "authorId", "author", "initials", "avatarTone", "body", "time", "anonymous", "createdAtMillis", "createdAt", "updatedAt"]
+    },
+    "PeerContextNote": {
+      "title": "PeerContextNote",
+      "description": "X-style Community Context Note attached to campus posts to clarify rumors or add helpful context.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string" },
+        "postId": { "type": "string" },
+        "campusId": { "type": "string" },
+        "userId": { "type": "string" },
+        "authorLabel": { "type": "string" },
+        "body": { "type": "string" },
+        "helpfulUids": { "type": "array" },
+        "createdAtMillis": { "type": "integer" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "postId", "campusId", "userId", "authorLabel", "body", "helpfulUids", "createdAtMillis", "createdAt", "updatedAt"]
+    },
+    "AnonDmRequest": {
+      "title": "AnonDmRequest",
+      "description": "Zero-knowledge DM invitation pointing to an anonymous post or comment author.",
+      "type": "object",
+      "properties": {
+        "conversationId": { "type": "string" },
+        "postId": { "type": "string" },
+        "commentId": { "type": "string" },
+        "senderUid": { "type": "string" },
+        "senderAlias": { "type": "string" },
+        "context": { "type": "string" },
+        "status": { "type": "string", "enum": ["pending", "accepted", "declined"] },
+        "createdAtMillis": { "type": "integer" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["conversationId", "postId", "senderUid", "senderAlias", "context", "status", "createdAtMillis", "createdAt", "updatedAt"]
+    },
     "CampusVibe": {
       "title": "CampusVibe",
       "description": "Shared ephemeral 24h campus moment.",
       "type": "object",
       "properties": {
-        "userId": { "type": "string", "description": "Authenticated author UID." },
-        "campusId": { "type": "string", "description": "Campus identifier." },
-        "authorId": { "type": "string", "description": "Author profile ID." },
-        "pseudonym": { "type": "string", "description": "Author masked pseudonym." },
-        "title": { "type": "string", "description": "Short Vibe title." },
-        "description": { "type": "string", "description": "Optional context." },
-        "category": { "type": "string", "description": "Vibe category." },
-        "hours": { "type": "integer", "description": "Lifetime in hours." },
-        "createdAtMillis": { "type": "integer", "description": "Creation epoch ms." },
-        "expiresAtMillis": { "type": "integer", "description": "Expiration epoch ms." },
-        "createdAt": { "type": "string", "format": "date-time", "description": "Server creation timestamp." },
-        "updatedAt": { "type": "string", "format": "date-time", "description": "Server update timestamp." }
+        "userId": { "type": "string" },
+        "campusId": { "type": "string" },
+        "authorId": { "type": "string" },
+        "pseudonym": { "type": "string" },
+        "title": { "type": "string" },
+        "description": { "type": "string" },
+        "category": { "type": "string" },
+        "hours": { "type": "integer" },
+        "createdAtMillis": { "type": "integer" },
+        "expiresAtMillis": { "type": "integer" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
       },
       "required": ["userId", "campusId", "authorId", "pseudonym", "title", "description", "category", "hours", "createdAtMillis", "expiresAtMillis", "createdAt", "updatedAt"]
     },
@@ -118,88 +226,115 @@
       "description": "Shared campus interest community (starter or user-created custom Hub).",
       "type": "object",
       "properties": {
-        "userId": { "type": "string", "description": "Creator UID." },
-        "campusId": { "type": "string", "description": "Campus identifier." },
-        "name": { "type": "string", "description": "Hub title." },
-        "category": { "type": "string", "description": "Hub category." },
-        "description": { "type": "string", "description": "Hub summary." },
-        "iconKey": { "type": "string", "description": "Icon identifier." },
-        "cover": { "type": "string", "description": "Optional artwork cover key." },
-        "members": { "type": "integer", "description": "Member count." },
-        "active": { "type": "integer", "description": "Active student count." },
-        "memberUids": { "type": "array", "description": "UIDs of joined members." },
-        "pinnedEvent": { "type": "string", "description": "Pinned campus meetup." },
-        "eventTime": { "type": "string", "description": "Pinned event time." },
-        "createdAtMillis": { "type": "integer", "description": "Creation epoch ms." },
-        "createdAt": { "type": "string", "format": "date-time", "description": "Server creation timestamp." },
-        "updatedAt": { "type": "string", "format": "date-time", "description": "Server update timestamp." }
+        "userId": { "type": "string" },
+        "campusId": { "type": "string" },
+        "name": { "type": "string" },
+        "category": { "type": "string" },
+        "description": { "type": "string" },
+        "iconKey": { "type": "string" },
+        "cover": { "type": "string" },
+        "members": { "type": "integer" },
+        "active": { "type": "integer" },
+        "memberUids": { "type": "array" },
+        "pinnedEvent": { "type": "string" },
+        "eventTime": { "type": "string" },
+        "createdAtMillis": { "type": "integer" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
       },
       "required": ["userId", "campusId", "name", "category", "description", "iconKey", "members", "active", "memberUids", "pinnedEvent", "eventTime", "createdAtMillis", "createdAt", "updatedAt"]
     },
     "SafetyReport": {
       "title": "SafetyReport",
-      "description": "Shared campus moderation report supporting 3-distinct-reporter auto-hide and terminal status locking.",
+      "description": "Shared campus moderation report supporting 3-distinct-reporter auto-hide and admin-only resolution.",
       "type": "object",
       "properties": {
-        "userId": { "type": "string", "description": "Submitter UID." },
-        "campusId": { "type": "string", "description": "Campus identifier." },
-        "targetType": { "type": "string", "description": "Entity type reported." },
-        "targetId": { "type": "string", "description": "Reported entity ID." },
-        "targetName": { "type": "string", "description": "Displayed target name." },
-        "preview": { "type": "string", "description": "Content snippet." },
-        "reason": { "type": "string", "description": "Moderation reason." },
-        "reporterId": { "type": "string", "description": "Authenticated reporter UID." },
-        "status": { "type": "string", "enum": ["pending", "under_review", "actioned", "dismissed"], "description": "Moderation status." },
-        "createdAtMillis": { "type": "integer", "description": "Creation epoch ms." },
-        "createdAt": { "type": "string", "format": "date-time", "description": "Server creation timestamp." },
-        "updatedAt": { "type": "string", "format": "date-time", "description": "Server update timestamp." }
+        "userId": { "type": "string" },
+        "campusId": { "type": "string" },
+        "targetType": { "type": "string" },
+        "targetId": { "type": "string" },
+        "targetName": { "type": "string" },
+        "preview": { "type": "string" },
+        "reason": { "type": "string" },
+        "reporterId": { "type": "string" },
+        "status": { "type": "string", "enum": ["pending", "under_review", "actioned", "dismissed"] },
+        "createdAtMillis": { "type": "integer" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
       },
       "required": ["userId", "campusId", "targetType", "targetId", "targetName", "preview", "reason", "reporterId", "status", "createdAtMillis", "createdAt", "updatedAt"]
     },
     "Conversation": {
       "title": "Conversation",
-      "description": "Live two-participant context-first DM thread with mutual 3-stage progressive identity reveal.",
+      "description": "Live two-participant context-first DM thread with strict mutual-consent 3-stage reveal.",
       "type": "object",
       "properties": {
-        "userId": { "type": "string", "description": "Thread creator UID." },
-        "campusId": { "type": "string", "description": "Campus identifier." },
-        "memberUids": { "type": "array", "description": "Authorized participant UIDs (1 for seeded peers, 2 for live user-to-user chat)." },
-        "initiatorId": { "type": "string", "description": "Sender UID who started the request." },
-        "initiatorName": { "type": "string", "description": "Initiator display name." },
-        "participantId": { "type": "string", "description": "Target student ID or masked ID." },
-        "name": { "type": "string", "description": "Target full display name (revealed at Stage 3)." },
-        "alias": { "type": "string", "description": "Masked alias (Stage 1)." },
-        "initials": { "type": "string", "description": "Avatar initials." },
-        "avatarTone": { "type": "string", "enum": ["violet", "deep", "slate"], "description": "Avatar tone key." },
-        "anonymous": { "type": "boolean", "description": "Started anonymously." },
-        "anonymousTargetId": { "type": "string", "description": "Optional masked entity ID." },
-        "accepted": { "type": "boolean", "description": "Whether message request was accepted." },
-        "unread": { "type": "boolean", "description": "Unread fallback flag." },
-        "unreadByUids": { "type": "array", "description": "Participant UIDs with unread messages." },
-        "context": { "type": "string", "description": "Why the hello happened." },
-        "preview": { "type": "string", "description": "Latest message preview." },
-        "time": { "type": "string", "description": "Latest message time label." },
-        "messages": { "type": "array", "description": "Chat messages with senderId attribution." },
+        "userId": { "type": "string" },
+        "campusId": { "type": "string" },
+        "memberUids": { "type": "array" },
+        "initiatorId": { "type": "string" },
+        "initiatorName": { "type": "string" },
+        "participantId": { "type": "string" },
+        "name": { "type": "string" },
+        "alias": { "type": "string" },
+        "initials": { "type": "string" },
+        "avatarTone": { "type": "string", "enum": ["violet", "deep", "slate"] },
+        "anonymous": { "type": "boolean" },
+        "anonymousTargetId": { "type": "string" },
+        "anonPostId": { "type": "string" },
+        "anonCommentId": { "type": "string" },
+        "anonCampusId": { "type": "string" },
+        "accepted": { "type": "boolean" },
+        "unread": { "type": "boolean" },
+        "unreadByUids": { "type": "array" },
+        "context": { "type": "string" },
+        "preview": { "type": "string" },
+        "time": { "type": "string" },
+        "messages": { "type": "array", "description": "Legacy inline message fallback." },
+        "messagesCount": { "type": "integer", "description": "Subcollection message count." },
         "stageLevel": { "type": "integer", "description": "1=masked, 2=partial, 3=unveiled." },
-        "myOptIn": { "type": "boolean", "description": "Creator reveal opt-in." },
-        "otherOptIn": { "type": "boolean", "description": "Counterpart reveal opt-in." },
-        "optInUids": { "type": "array", "description": "Participant UIDs that consented to identity reveal." },
-        "seededPeer": { "type": "boolean", "description": "Whether the counterpart is a seeded campus persona." },
-        "updatedOrder": { "type": "integer", "description": "Sort timestamp in ms." },
-        "createdAt": { "type": "string", "format": "date-time", "description": "Server creation timestamp." },
-        "updatedAt": { "type": "string", "format": "date-time", "description": "Server update timestamp." }
+        "myOptIn": { "type": "boolean" },
+        "otherOptIn": { "type": "boolean" },
+        "optInUids": { "type": "array" },
+        "seededPeer": { "type": "boolean" },
+        "updatedOrder": { "type": "integer" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
       },
       "required": ["userId", "campusId", "memberUids", "initiatorId", "initiatorName", "participantId", "name", "alias", "initials", "avatarTone", "anonymous", "accepted", "unread", "unreadByUids", "context", "preview", "time", "messages", "stageLevel", "myOptIn", "otherOptIn", "optInUids", "seededPeer", "updatedOrder", "createdAt", "updatedAt"]
+    },
+    "ChatMessageItem": {
+      "title": "ChatMessageItem",
+      "description": "Server-ordered subcollection DM message.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string" },
+        "senderId": { "type": "string" },
+        "senderName": { "type": "string" },
+        "body": { "type": "string" },
+        "time": { "type": "string" },
+        "createdAtMillis": { "type": "integer" },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "senderId", "senderName", "body", "time", "createdAtMillis", "createdAt"]
     }
   },
   "firestore": {
     "/users/{userId}": {
       "schema": { "$ref": "#/entities/UserWorkspace" },
-      "description": "Private authenticated user workspace (PII email, onboarding, personal state)."
+      "description": "Private authenticated user workspace."
     },
     "/users/{userId}/blocks/{blockId}": {
       "schema": { "$ref": "#/entities/BlockedItem" },
-      "description": "Private user block list for profiles and threads."
+      "description": "Private user block list."
+    },
+    "/users/{userId}/privatePosts/{postId}": {
+      "schema": { "$ref": "#/entities/PrivatePostRef" },
+      "description": "Zero-knowledge ownership index for anonymous posts & comments."
+    },
+    "/customCampuses/{campusId}": {
+      "schema": { "$ref": "#/entities/CustomCampus" },
+      "description": "Student-contributed Indian colleges."
     },
     "/campuses/{campusId}/profiles/{profileId}": {
       "schema": { "$ref": "#/entities/CampusProfile" },
@@ -208,6 +343,22 @@
     "/campuses/{campusId}/posts/{postId}": {
       "schema": { "$ref": "#/entities/VibePost" },
       "description": "Live shared campus Pulse posts."
+    },
+    "/campuses/{campusId}/posts/{postId}/comments/{commentId}": {
+      "schema": { "$ref": "#/entities/PostComment" },
+      "description": "Unlimited server-ordered comments & nested replies."
+    },
+    "/campuses/{campusId}/posts/{postId}/contextNotes/{noteId}": {
+      "schema": { "$ref": "#/entities/PeerContextNote" },
+      "description": "X-style Peer Context Notes on Pulse posts."
+    },
+    "/campuses/{campusId}/posts/{postId}/anonRequests/{requestId}": {
+      "schema": { "$ref": "#/entities/AnonDmRequest" },
+      "description": "Zero-knowledge DM invitations for anonymous post authors."
+    },
+    "/campuses/{campusId}/posts/{postId}/comments/{commentId}/anonRequests/{requestId}": {
+      "schema": { "$ref": "#/entities/AnonDmRequest" },
+      "description": "Zero-knowledge DM invitations for anonymous comment authors."
     },
     "/campuses/{campusId}/vibes/{vibeId}": {
       "schema": { "$ref": "#/entities/CampusVibe" },
@@ -219,11 +370,15 @@
     },
     "/campuses/{campusId}/reports/{reportId}": {
       "schema": { "$ref": "#/entities/SafetyReport" },
-      "description": "Shared campus moderation reports with terminal state locking."
+      "description": "Shared campus moderation reports with admin-locked resolution."
     },
     "/conversations/{conversationId}": {
       "schema": { "$ref": "#/entities/Conversation" },
-      "description": "Participant-isolated live DM threads and progressive reveal state."
+      "description": "Participant-isolated live DM threads and mutual-only reveal state."
+    },
+    "/conversations/{conversationId}/messages/{messageId}": {
+      "schema": { "$ref": "#/entities/ChatMessageItem" },
+      "description": "Unlimited server-ordered DM messages."
     }
   }
 }

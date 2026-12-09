@@ -19,14 +19,21 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.outlined.Send
 import androidx.compose.material.icons.outlined.Block
+import androidx.compose.material.icons.outlined.Close
+import androidx.compose.material.icons.outlined.FavoriteBorder
 import androidx.compose.material.icons.outlined.Flag
 import androidx.compose.material.icons.outlined.GraphicEq
 import androidx.compose.material.icons.outlined.Schedule
+import androidx.compose.material.icons.outlined.Style
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -56,23 +63,32 @@ fun DiscoverScreen(
     onOpenConversation: (String) -> Unit,
 ) {
     val scheme = MaterialTheme.colorScheme
-    val discoverFilters = remember { listOf("All", "Shared interests", "1st year", "2nd year", "3rd year", "4th year", "Graduate") }
+    val discoverFilters = remember { listOf("All", "Shared interests", "1st year", "2nd year", "3rd year", "4th year", "Postgrad") }
+    var deckIndex by remember(state.discoverFilter, state.discoverIntentFilter) { mutableIntStateOf(0) }
 
-    val visibleStudents = remember(state.discoverableStudents, state.discoverFilter, state.profile.interests) {
+    val visibleStudents = remember(
+        state.discoverableStudents,
+        state.discoverFilter,
+        state.discoverIntentFilter,
+        state.profile.interests
+    ) {
         state.discoverableStudents
             .filter { student ->
-                when (state.discoverFilter) {
+                val yearMatch = when (state.discoverFilter) {
                     "All" -> true
                     "Shared interests" -> state.sharedInterestScore(student) > 0
                     else -> student.year.equals(state.discoverFilter, ignoreCase = true)
                 }
+                val intentMatch = state.discoverIntentFilter == "All" ||
+                    student.intent.equals(state.discoverIntentFilter, ignoreCase = true)
+                yearMatch && intentMatch
             }
-            .sortedByDescending { state.sharedInterestScore(it) }
+            .sortedByDescending { state.compatibilityPercent(it) }
     }
 
-    val pendingStudentIds = remember(state.conversations) {
+    val pendingStudentIds = remember(state.conversations, state.blocks) {
         state.conversations
-            .filter { !it.accepted }
+            .filter { !it.accepted && !state.isConversationBlocked(it) }
             .flatMap { listOf(it.participantId) + it.memberUids }
             .toSet()
     }
@@ -83,14 +99,38 @@ fun DiscoverScreen(
                 .widthIn(max = 520.dp)
                 .fillMaxSize(),
             contentPadding = PaddingValues(bottom = 132.dp),
-            verticalArrangement = Arrangement.spacedBy(14.dp)
+            verticalArrangement = Arrangement.spacedBy(12.dp)
         ) {
             item(key = "header") {
                 ScreenHeader(
                     title = stringResource(R.string.discover_title),
                     eyebrow = "STAGE 1 · MASKED PROFILES",
                     subtitle = stringResource(R.string.discover_subtitle),
+                    action = {
+                        VibeChip(
+                            label = if (state.discoverBlindDeckMode) "List" else "Deck",
+                            icon = Icons.Outlined.Style,
+                            selected = state.discoverBlindDeckMode,
+                            onClick = { viewModel.setDiscoverBlindDeckMode(!state.discoverBlindDeckMode) },
+                            modifier = Modifier.testTag("discover_deck_toggle")
+                        )
+                    }
                 )
+            }
+
+            item(key = "intent_filters") {
+                LazyRow(
+                    contentPadding = PaddingValues(horizontal = 16.dp),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    items(SeedData.INTENT_OPTIONS, key = { it }) { intent ->
+                        VibeChip(
+                            label = intent,
+                            selected = state.discoverIntentFilter == intent,
+                            onClick = { viewModel.setDiscoverIntentFilter(intent) }
+                        )
+                    }
+                }
             }
 
             item(key = "filters") {
@@ -118,14 +158,106 @@ fun DiscoverScreen(
                         Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                             Text("No profiles match right now", style = MaterialTheme.typography.titleLarge, color = scheme.onSurface)
                             Text(
-                                text = "Email and student IDs are always hidden from discovery. Try switching back to All.",
+                                text = "Email and student IDs are always hidden from discovery. Try resetting filters.",
                                 style = MaterialTheme.typography.bodyMedium,
                                 color = scheme.onSurfaceVariant
                             )
                             VibeButton(
                                 label = "Show all profiles",
                                 variant = VibeButtonVariant.Tonal,
-                                onClick = { viewModel.setDiscoverFilter("All") }
+                                onClick = {
+                                    viewModel.setDiscoverFilter("All")
+                                    viewModel.setDiscoverIntentFilter("All")
+                                }
+                            )
+                        }
+                    }
+                }
+            } else if (state.discoverBlindDeckMode) {
+                item(key = "blind_match_deck") {
+                    val safeIdx = deckIndex % visibleStudents.size
+                    val student = visibleStudents[safeIdx]
+                    val activeVibe = state.vibes.firstOrNull { it.authorId == student.id }
+                    val requestPending = student.id in pendingStudentIds
+                    val alreadyConnected = state.conversations.any {
+                        !state.isConversationBlocked(it) &&
+                            (it.participantId == student.id || student.id in it.memberUids) &&
+                            it.accepted
+                    }
+
+                    Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                        Text(
+                            text = "Blind Match Deck · Card ${safeIdx + 1} of ${visibleStudents.size}",
+                            style = MaterialTheme.typography.labelLarge,
+                            color = scheme.primary,
+                            modifier = Modifier.padding(horizontal = 20.dp)
+                        )
+                        DiscoverProfileCard(
+                            student = student,
+                            sharedScore = state.sharedInterestScore(student),
+                            compatibilityPercent = state.compatibilityPercent(student),
+                            activeVibeTitle = activeVibe?.title,
+                            activeVibeCategory = activeVibe?.category,
+                            requestPending = requestPending,
+                            alreadyConnected = alreadyConnected,
+                            onConnect = {
+                                if (alreadyConnected) {
+                                    val existing = state.conversations.firstOrNull {
+                                        !state.isConversationBlocked(it) &&
+                                            (it.participantId == student.id || student.id in it.memberUids) &&
+                                            it.accepted
+                                    }
+                                    if (existing != null) onOpenConversation(existing.id)
+                                } else {
+                                    viewModel.requestDiscoveryConnection(student)
+                                    deckIndex += 1
+                                }
+                            },
+                            onReport = {
+                                viewModel.openSafety(
+                                    SafetyTarget("profile", student.id, student.pseudonym, "${student.major} · ${student.year}")
+                                )
+                            },
+                            onBlock = {
+                                viewModel.confirmBlock(SafetyTarget("profile", student.id, student.pseudonym))
+                                deckIndex += 1
+                            }
+                        )
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 16.dp),
+                            horizontalArrangement = Arrangement.spacedBy(10.dp)
+                        ) {
+                            VibeButton(
+                                label = "Pass",
+                                icon = Icons.Outlined.Close,
+                                variant = VibeButtonVariant.Outline,
+                                onClick = { deckIndex += 1 },
+                                modifier = Modifier.weight(1f).testTag("deck_pass_button")
+                            )
+                            VibeButton(
+                                label = when {
+                                    alreadyConnected -> "Open chat"
+                                    requestPending -> "Request pending"
+                                    else -> "Say Hi (Masked)"
+                                },
+                                icon = Icons.Outlined.FavoriteBorder,
+                                enabled = !requestPending,
+                                onClick = {
+                                    if (alreadyConnected) {
+                                        val existing = state.conversations.firstOrNull {
+                                            !state.isConversationBlocked(it) &&
+                                                (it.participantId == student.id || student.id in it.memberUids) &&
+                                                it.accepted
+                                        }
+                                        if (existing != null) onOpenConversation(existing.id)
+                                    } else {
+                                        viewModel.requestDiscoveryConnection(student)
+                                        deckIndex += 1
+                                    }
+                                },
+                                modifier = Modifier.weight(1.3f).testTag("deck_connect_button")
                             )
                         }
                     }
@@ -133,15 +265,19 @@ fun DiscoverScreen(
             } else {
                 items(visibleStudents, key = { it.id }) { student ->
                     val score = state.sharedInterestScore(student)
+                    val compat = state.compatibilityPercent(student)
                     val activeVibe = state.vibes.firstOrNull { it.authorId == student.id }
                     val requestPending = student.id in pendingStudentIds
                     val alreadyConnected = state.conversations.any {
-                        (it.participantId == student.id || student.id in it.memberUids) && it.accepted
+                        !state.isConversationBlocked(it) &&
+                            (it.participantId == student.id || student.id in it.memberUids) &&
+                            it.accepted
                     }
 
                     DiscoverProfileCard(
                         student = student,
                         sharedScore = score,
+                        compatibilityPercent = compat,
                         activeVibeTitle = activeVibe?.title,
                         activeVibeCategory = activeVibe?.category,
                         requestPending = requestPending,
@@ -149,7 +285,9 @@ fun DiscoverScreen(
                         onConnect = {
                             if (alreadyConnected) {
                                 val existing = state.conversations.firstOrNull {
-                                    (it.participantId == student.id || student.id in it.memberUids) && it.accepted
+                                    !state.isConversationBlocked(it) &&
+                                        (it.participantId == student.id || student.id in it.memberUids) &&
+                                        it.accepted
                                 }
                                 if (existing != null) onOpenConversation(existing.id)
                             } else {
@@ -183,9 +321,10 @@ fun DiscoverScreen(
 }
 
 @Composable
-private fun DiscoverProfileCard(
+fun DiscoverProfileCard(
     student: StudentProfile,
     sharedScore: Int,
+    compatibilityPercent: Int,
     activeVibeTitle: String?,
     activeVibeCategory: String?,
     requestPending: Boolean,
@@ -242,8 +381,38 @@ private fun DiscoverProfileCard(
                 }
             }
 
-            if (sharedScore > 0) {
-                Eyebrow("Shared interest score · $sharedScore")
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Surface(
+                    shape = RoundedCornerShape(999.dp),
+                    color = scheme.primaryContainer
+                ) {
+                    Text(
+                        text = "$compatibilityPercent% match",
+                        style = MaterialTheme.typography.labelMedium,
+                        color = scheme.onPrimaryContainer,
+                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)
+                    )
+                }
+                if (student.intent.isNotBlank()) {
+                    Surface(
+                        shape = RoundedCornerShape(999.dp),
+                        color = scheme.secondaryContainer
+                    ) {
+                        Text(
+                            text = student.intent,
+                            style = MaterialTheme.typography.labelMedium,
+                            color = scheme.onSecondaryContainer,
+                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)
+                        )
+                    }
+                }
+                if (sharedScore > 0) {
+                    Eyebrow("$sharedScore shared")
+                }
             }
 
             if (!activeVibeTitle.isNullOrBlank()) {

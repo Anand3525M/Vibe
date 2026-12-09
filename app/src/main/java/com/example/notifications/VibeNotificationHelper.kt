@@ -38,6 +38,7 @@ object VibeNotificationHelper {
         conversationId: String,
         senderName: String,
         messageText: String,
+        discreet: Boolean = true,
     ) {
         ensureChannel(context)
         val intent = Intent(context, MainActivity::class.java).apply {
@@ -52,10 +53,16 @@ object VibeNotificationHelper {
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
         )
 
+        val title = if (discreet) "New activity on Vibe" else senderName
+        val body = if (discreet) "You received a new campus message." else messageText
+
         val notification = NotificationCompat.Builder(context, CHANNEL_ID)
             .setSmallIcon(android.R.drawable.stat_notify_chat)
-            .setContentTitle(senderName)
-            .setContentText(messageText)
+            .setContentTitle(title)
+            .setContentText(body)
+            .setVisibility(
+                if (discreet) NotificationCompat.VISIBILITY_PRIVATE else NotificationCompat.VISIBILITY_PUBLIC
+            )
             .setPriority(NotificationCompat.PRIORITY_HIGH)
             .setAutoCancel(true)
             .setContentIntent(pendingIntent)
@@ -73,6 +80,7 @@ object VibeNotificationHelper {
         conversationId: String,
         senderAlias: String,
         contextText: String,
+        discreet: Boolean = true,
     ) {
         ensureChannel(context)
         val intent = Intent(context, MainActivity::class.java).apply {
@@ -87,10 +95,16 @@ object VibeNotificationHelper {
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
         )
 
+        val title = if (discreet) "New activity on Vibe" else "New message request · $senderAlias"
+        val body = if (discreet) "Someone sent a hello on Vibe." else contextText
+
         val notification = NotificationCompat.Builder(context, CHANNEL_ID)
             .setSmallIcon(android.R.drawable.stat_notify_chat)
-            .setContentTitle("New message request · $senderAlias")
-            .setContentText(contextText)
+            .setContentTitle(title)
+            .setContentText(body)
+            .setVisibility(
+                if (discreet) NotificationCompat.VISIBILITY_PRIVATE else NotificationCompat.VISIBILITY_PUBLIC
+            )
             .setPriority(NotificationCompat.PRIORITY_HIGH)
             .setAutoCancel(true)
             .setContentIntent(pendingIntent)
@@ -108,6 +122,7 @@ object VibeNotificationHelper {
         postId: String,
         replyAuthor: String,
         replyText: String,
+        discreet: Boolean = true,
     ) {
         ensureChannel(context)
         val intent = Intent(context, MainActivity::class.java).apply {
@@ -122,10 +137,16 @@ object VibeNotificationHelper {
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
         )
 
+        val title = if (discreet) "New reply on Vibe" else "$replyAuthor replied to your post"
+        val body = if (discreet) "Tap to read the reply inside the app." else replyText
+
         val notification = NotificationCompat.Builder(context, CHANNEL_ID)
             .setSmallIcon(android.R.drawable.stat_notify_chat)
-            .setContentTitle("$replyAuthor replied to your post")
-            .setContentText(replyText)
+            .setContentTitle(title)
+            .setContentText(body)
+            .setVisibility(
+                if (discreet) NotificationCompat.VISIBILITY_PRIVATE else NotificationCompat.VISIBILITY_PUBLIC
+            )
             .setPriority(NotificationCompat.PRIORITY_HIGH)
             .setAutoCancel(true)
             .setContentIntent(pendingIntent)

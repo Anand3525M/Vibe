@@ -12,22 +12,30 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.outlined.Send
 import androidx.compose.material.icons.outlined.Close
 import androidx.compose.material.icons.outlined.Flag
 import androidx.compose.material.icons.outlined.PanTool
 import androidx.compose.material.icons.outlined.PermMedia
 import androidx.compose.material.icons.outlined.PlayCircle
+import androidx.compose.material.icons.outlined.School
+import androidx.compose.material.icons.outlined.Search
+import androidx.compose.material.icons.outlined.Shield
 import androidx.compose.material.icons.outlined.Visibility
 import androidx.compose.material.icons.outlined.VisibilityOff
 import androidx.compose.material.icons.rounded.ArrowUpward
@@ -39,6 +47,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.OutlinedTextFieldDefaults
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
@@ -50,17 +59,21 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.unit.dp
 import coil.compose.AsyncImage
+import com.example.data.ContentSafetyGuard
+import com.example.data.IndianCollegesCatalog
 import com.example.data.SeedData
+import com.example.data.SensitivityLevel
 import com.example.data.TelegramStorageRepository
 import com.example.ui.VibeUiState
 import com.example.ui.VibeViewModel
 import com.example.ui.components.Eyebrow
+import com.example.ui.components.GlassCard
+import com.example.ui.components.VibeAvatar
 import com.example.ui.components.VibeButton
 import com.example.ui.components.VibeButtonVariant
 import com.example.ui.components.VibeChip
@@ -81,11 +94,19 @@ fun VibeModals(
 
     if (state.composerOpen) {
         val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
-        var composeText by remember { mutableStateOf("") }
-        var composeTag by remember { mutableStateOf("Campus life") }
-        var composeAnonymous by remember { mutableStateOf(false) }
         var pickedMediaUri by remember { mutableStateOf<Uri?>(null) }
         var pickedIsVideo by remember { mutableStateOf(false) }
+
+        val composeText = state.composerDraftText
+        val composeTag = state.composerDraftTag
+        val composeSensitivity = state.composerDraftSensitivity
+        val composeAnonymous = state.composerDraftAnonymous ||
+            composeSensitivity == SensitivityLevel.ADULT_18 ||
+            composeTag.contains("After-Dark", ignoreCase = true)
+
+        val inlineSafety = remember(composeText) {
+            if (composeText.isBlank()) null else ContentSafetyGuard.validateContentSafety(composeText)
+        }
 
         val mediaPicker = rememberLauncherForActivityResult(
             contract = ActivityResultContracts.PickVisualMedia()
@@ -95,14 +116,28 @@ fun VibeModals(
             val maxBytes = if (isVideo) MAX_VIDEO_BYTES else MAX_PHOTO_BYTES
             if (sizeBytes > maxBytes) {
                 val limitLabel = if (isVideo) "20 MB" else "10 MB"
-                viewModel.notify("Media exceeds the $limitLabel Telegram Bot API cap.")
+                viewModel.notify("Media exceeds the $limitLabel upload cap.")
             } else {
                 pickedMediaUri = uri
                 pickedIsVideo = isVideo
             }
         }
 
-        val postTags = remember { listOf("Campus life", "Study buddies", "Design + making", "Campus confessions", "Tech projects", "Music") }
+        val postTags = remember {
+            listOf(
+                "Campus life",
+                "After-Dark 🌙",
+                "Blind match 💌",
+                "Confessions",
+                "Meetups",
+                "Study buddies",
+                "Design + making",
+                "Tech projects",
+                "Music",
+                "Gaming",
+                "Sports"
+            )
+        }
 
         ModalBottomSheet(
             onDismissRequest = { if (!state.uploadingMedia) viewModel.setComposerOpen(false) },
@@ -114,7 +149,7 @@ fun VibeModals(
                     .fillMaxWidth()
                     .verticalScroll(rememberScrollState())
                     .padding(horizontal = 20.dp, vertical = 8.dp),
-                verticalArrangement = Arrangement.spacedBy(14.dp)
+                verticalArrangement = Arrangement.spacedBy(12.dp)
             ) {
                 Row(
                     modifier = Modifier.fillMaxWidth(),
@@ -134,8 +169,8 @@ fun VibeModals(
 
                 OutlinedTextField(
                     value = composeText,
-                    onValueChange = { composeText = it.take(500) },
-                    placeholder = { Text("What’s on your mind? Keep it kind.") },
+                    onValueChange = { viewModel.updateComposerDraft(text = it.take(500)) },
+                    placeholder = { Text("What’s on your mind? No phone numbers, UPI, or external links.") },
                     minLines = 3,
                     maxLines = 6,
                     enabled = !state.uploadingMedia,
@@ -153,6 +188,27 @@ fun VibeModals(
                         .testTag("composer_text_input")
                 )
 
+                if (inlineSafety != null && !inlineSafety.allowed) {
+                    Surface(
+                        shape = RoundedCornerShape(14.dp),
+                        color = scheme.errorContainer,
+                    ) {
+                        Row(
+                            modifier = Modifier.padding(10.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            Icon(Icons.Outlined.Shield, contentDescription = null, tint = scheme.onErrorContainer, modifier = Modifier.size(16.dp))
+                            Text(
+                                text = inlineSafety.violationMessage.orEmpty(),
+                                style = MaterialTheme.typography.labelMedium,
+                                color = scheme.onErrorContainer
+                            )
+                        }
+                    }
+                }
+
+                Text("Topic tag", style = MaterialTheme.typography.labelLarge, color = scheme.onSurface)
                 FlowRow(
                     horizontalArrangement = Arrangement.spacedBy(8.dp),
                     verticalArrangement = Arrangement.spacedBy(8.dp)
@@ -161,7 +217,46 @@ fun VibeModals(
                         VibeChip(
                             label = tag,
                             selected = composeTag == tag,
-                            onClick = { if (!state.uploadingMedia) composeTag = tag }
+                            onClick = {
+                                if (!state.uploadingMedia) {
+                                    val isAfterDarkTag = tag.contains("After-Dark", ignoreCase = true)
+                                    val autoSens = when {
+                                        isAfterDarkTag -> SensitivityLevel.ADULT_18
+                                        composeSensitivity == SensitivityLevel.ADULT_18 -> SensitivityLevel.NONE
+                                        else -> composeSensitivity
+                                    }
+                                    viewModel.updateComposerDraft(
+                                        tag = tag,
+                                        sensitivity = autoSens,
+                                        anonymous = if (isAfterDarkTag || tag.contains("Confessions", ignoreCase = true)) true else composeAnonymous
+                                    )
+                                }
+                            }
+                        )
+                    }
+                }
+
+                Text("Sensitivity blur (X-style content gate)", style = MaterialTheme.typography.labelLarge, color = scheme.onSurface)
+                FlowRow(
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    SensitivityLevel.entries.forEach { tier ->
+                        val label = when (tier) {
+                            SensitivityLevel.NONE -> "Standard"
+                            SensitivityLevel.SENSITIVE -> "Sensitive media"
+                            SensitivityLevel.ADULT_18 -> "18+ After-Dark"
+                            SensitivityLevel.DISTRESSING -> "Mental health / heavy"
+                        }
+                        VibeChip(
+                            label = label,
+                            selected = composeSensitivity == tier,
+                            onClick = {
+                                if (!state.uploadingMedia) {
+                                    viewModel.updateComposerDraft(sensitivity = tier)
+                                }
+                            },
+                            modifier = Modifier.testTag("composer_sensitivity_${tier.key}")
                         )
                     }
                 }
@@ -219,7 +314,7 @@ fun VibeModals(
 
                 VibeButton(
                     label = when {
-                        pickedMediaUri == null -> "Attach photo (<=10 MB) or video (<=20 MB)"
+                        pickedMediaUri == null -> "Attach photo (compressed) or video (<=20 MB)"
                         pickedIsVideo -> "Change video clip"
                         else -> "Change photo"
                     },
@@ -238,7 +333,7 @@ fun VibeModals(
 
                 if (!state.telegramConfigured) {
                     Text(
-                        text = "Local preview mode: add Telegram Bot Secrets to enable unlimited shared media sync.",
+                        text = "Local media preview active; connect cloud media relay for cross-device media sync.",
                         style = MaterialTheme.typography.labelMedium,
                         color = scheme.onSurfaceVariant
                     )
@@ -260,7 +355,7 @@ fun VibeModals(
                             color = scheme.onPrimaryContainer
                         )
                         Text(
-                            text = "Uploading media to Telegram storage…",
+                            text = "Compressing & uploading media…",
                             style = MaterialTheme.typography.labelLarge,
                             color = scheme.onPrimaryContainer
                         )
@@ -273,7 +368,11 @@ fun VibeModals(
                         .clip(RoundedCornerShape(16.dp))
                         .background(if (composeAnonymous) scheme.primaryContainer else scheme.surfaceContainerLow)
                         .border(1.dp, if (composeAnonymous) scheme.primary else scheme.outlineVariant, RoundedCornerShape(16.dp))
-                        .clickable { if (!state.uploadingMedia) composeAnonymous = !composeAnonymous }
+                        .clickable {
+                            if (!state.uploadingMedia && composeSensitivity != SensitivityLevel.ADULT_18) {
+                                viewModel.updateComposerDraft(anonymous = !composeAnonymous)
+                            }
+                        }
                         .padding(12.dp)
                         .testTag("composer_anonymous_toggle"),
                     verticalAlignment = Alignment.CenterVertically,
@@ -295,7 +394,7 @@ fun VibeModals(
                     Column(modifier = Modifier.weight(1f)) {
                         Text("Post anonymously", style = MaterialTheme.typography.labelLarge, color = scheme.onSurface)
                         Text(
-                            text = if (composeAnonymous) "Displays a masked alias; reports can still attribute locally." else "Your profile is shown on this post.",
+                            text = if (composeAnonymous) "Zero-knowledge alias — your UID is stripped from the public post." else "Your profile card is shown on this post.",
                             style = MaterialTheme.typography.labelMedium,
                             color = scheme.onSurfaceVariant
                         )
@@ -308,17 +407,20 @@ fun VibeModals(
                 VibeButton(
                     label = when {
                         state.uploadingMedia -> "Uploading…"
-                        composeAnonymous -> "Share as Anonymous Comet"
+                        composeAnonymous -> "Share as ${state.profile.pseudonym.ifBlank { "Anonymous Comet" }}"
                         else -> "Share with campus"
                     },
                     icon = Icons.Rounded.ArrowUpward,
-                    enabled = composeText.trim().isNotEmpty() && !state.uploadingMedia,
+                    enabled = composeText.trim().isNotEmpty() &&
+                        (inlineSafety?.allowed != false) &&
+                        !state.uploadingMedia,
                     onClick = {
                         viewModel.publishPost(
                             context = context,
                             body = composeText,
                             tag = composeTag,
                             anonymous = composeAnonymous,
+                            sensitivity = composeSensitivity,
                             customMediaUri = pickedMediaUri
                         )
                     },
@@ -606,6 +708,238 @@ fun VibeModals(
                         .padding(bottom = 24.dp)
                         .testTag("create_hub_submit_button")
                 )
+            }
+        }
+    }
+
+    if (state.addCollegeModalOpen) {
+        val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+        var collegeName by remember { mutableStateOf("") }
+        var collegeCity by remember { mutableStateOf("") }
+        var collegeCluster by remember(state.onboardingCityCluster) {
+            mutableStateOf(
+                state.onboardingCityCluster.takeIf { it in IndianCollegesCatalog.CITY_CLUSTERS }
+                    ?: IndianCollegesCatalog.CITY_CLUSTERS.first()
+            )
+        }
+        var collegeDomain by remember { mutableStateOf("") }
+
+        ModalBottomSheet(
+            onDismissRequest = { viewModel.setAddCollegeModalOpen(false) },
+            sheetState = sheetState,
+            containerColor = scheme.surfaceContainer
+        ) {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .verticalScroll(rememberScrollState())
+                    .padding(horizontal = 20.dp, vertical = 8.dp),
+                verticalArrangement = Arrangement.spacedBy(12.dp)
+            ) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween
+                ) {
+                    Column(modifier = Modifier.weight(1f)) {
+                        Eyebrow("PAN-INDIA CAMPUS EXPANSION")
+                        Text("Add your college", style = MaterialTheme.typography.headlineSmall, color = scheme.onSurface)
+                    }
+                    VibeIconButton(
+                        icon = Icons.Outlined.Close,
+                        contentDescription = "Close add college dialog",
+                        onClick = { viewModel.setAddCollegeModalOpen(false) }
+                    )
+                }
+
+                OutlinedTextField(
+                    value = collegeName,
+                    onValueChange = { collegeName = it.take(140) },
+                    placeholder = { Text("Full college or university name") },
+                    singleLine = true,
+                    shape = RoundedCornerShape(18.dp),
+                    modifier = Modifier.fillMaxWidth().testTag("custom_college_name_input")
+                )
+                OutlinedTextField(
+                    value = collegeCity,
+                    onValueChange = { collegeCity = it.take(80) },
+                    placeholder = { Text("City & State (e.g. Jaipur, Rajasthan)") },
+                    singleLine = true,
+                    shape = RoundedCornerShape(18.dp),
+                    modifier = Modifier.fillMaxWidth().testTag("custom_college_city_input")
+                )
+                Text("City cluster", style = MaterialTheme.typography.labelLarge, color = scheme.onSurface)
+                FlowRow(
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    IndianCollegesCatalog.CITY_CLUSTERS.take(10).forEach { cluster ->
+                        VibeChip(
+                            label = cluster,
+                            selected = collegeCluster == cluster,
+                            onClick = { collegeCluster = cluster }
+                        )
+                    }
+                }
+                OutlinedTextField(
+                    value = collegeDomain,
+                    onValueChange = { collegeDomain = it.take(100) },
+                    placeholder = { Text("Official domain (optional, e.g. rtu.ac.in)") },
+                    singleLine = true,
+                    shape = RoundedCornerShape(18.dp),
+                    modifier = Modifier.fillMaxWidth()
+                )
+                VibeButton(
+                    label = "Add & join campus",
+                    icon = Icons.Outlined.School,
+                    enabled = collegeName.trim().length >= 3,
+                    onClick = {
+                        viewModel.addCustomCollege(
+                            name = collegeName,
+                            location = collegeCity,
+                            cityCluster = collegeCluster,
+                            domain = collegeDomain
+                        )
+                    },
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(bottom = 24.dp)
+                        .testTag("submit_custom_college_button")
+                )
+            }
+        }
+    }
+
+    if (state.inboxPickerOpen) {
+        val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+        var peerQuery by remember { mutableStateOf("") }
+        var introNote by remember { mutableStateOf("") }
+        val peers = remember(state.discoverableStudents, peerQuery) {
+            val q = peerQuery.trim()
+            if (q.isBlank()) state.discoverableStudents
+            else state.discoverableStudents.filter {
+                it.pseudonym.contains(q, ignoreCase = true) ||
+                    it.major.contains(q, ignoreCase = true) ||
+                    it.intent.contains(q, ignoreCase = true) ||
+                    it.interests.any { tag -> tag.contains(q, ignoreCase = true) }
+            }
+        }
+
+        ModalBottomSheet(
+            onDismissRequest = { viewModel.setInboxPickerOpen(false) },
+            sheetState = sheetState,
+            containerColor = scheme.surfaceContainer
+        ) {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 20.dp, vertical = 8.dp),
+                verticalArrangement = Arrangement.spacedBy(12.dp)
+            ) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween
+                ) {
+                    Column(modifier = Modifier.weight(1f)) {
+                        Eyebrow("STAGE 1 · MASKED DISCOVER PICKER")
+                        Text("Pick a student to message", style = MaterialTheme.typography.headlineSmall, color = scheme.onSurface)
+                    }
+                    VibeIconButton(
+                        icon = Icons.Outlined.Close,
+                        contentDescription = "Close peer picker",
+                        onClick = { viewModel.setInboxPickerOpen(false) }
+                    )
+                }
+
+                OutlinedTextField(
+                    value = introNote,
+                    onValueChange = { introNote = it.take(140) },
+                    placeholder = { Text("Add 1-line context (e.g. Same OS lab or Blind match)") },
+                    singleLine = true,
+                    shape = RoundedCornerShape(18.dp),
+                    modifier = Modifier.fillMaxWidth().testTag("inbox_picker_note_input")
+                )
+
+                OutlinedTextField(
+                    value = peerQuery,
+                    onValueChange = { peerQuery = it },
+                    placeholder = { Text("Search masked students by interest, major, intent…") },
+                    leadingIcon = { Icon(Icons.Outlined.Search, contentDescription = null) },
+                    singleLine = true,
+                    shape = RoundedCornerShape(999.dp),
+                    modifier = Modifier.fillMaxWidth().testTag("inbox_picker_search_input")
+                )
+
+                LazyColumn(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .heightIn(max = 360.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp),
+                    contentPadding = PaddingValues(bottom = 24.dp)
+                ) {
+                    if (peers.isEmpty()) {
+                        item {
+                            Text(
+                                text = "No students match that filter right now.",
+                                style = MaterialTheme.typography.bodyMedium,
+                                color = scheme.onSurfaceVariant,
+                                modifier = Modifier.padding(vertical = 12.dp)
+                            )
+                        }
+                    } else {
+                        items(peers, key = { it.id }) { student ->
+                            GlassCard(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .testTag("inbox_picker_student_${student.id}"),
+                                contentPadding = PaddingValues(12.dp),
+                                onClick = {
+                                    viewModel.startDirectConversationFromInbox(student, introNote)
+                                }
+                            ) {
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(12.dp)
+                                ) {
+                                    VibeAvatar(
+                                        initials = student.initials,
+                                        size = 44.dp,
+                                        masked = true,
+                                        toneKey = student.avatarTone
+                                    )
+                                    Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                                        Text(
+                                            text = "${student.pseudonym} · ${state.compatibilityPercent(student)}% match",
+                                            style = MaterialTheme.typography.titleMedium,
+                                            color = scheme.onSurface
+                                        )
+                                        Text(
+                                            text = "${student.major} · ${student.year} · ${student.intent}",
+                                            style = MaterialTheme.typography.labelMedium,
+                                            color = scheme.onSurfaceVariant
+                                        )
+                                    }
+                                    Surface(
+                                        shape = CircleShape,
+                                        color = scheme.primaryContainer,
+                                        modifier = Modifier.size(38.dp)
+                                    ) {
+                                        Box(contentAlignment = Alignment.Center) {
+                                            Icon(
+                                                imageVector = Icons.AutoMirrored.Outlined.Send,
+                                                contentDescription = "Message ${student.pseudonym}",
+                                                tint = scheme.onPrimaryContainer,
+                                                modifier = Modifier.size(18.dp)
+                                            )
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
             }
         }
     }

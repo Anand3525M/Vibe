@@ -1,11 +1,13 @@
 package com.example
 
 import android.Manifest
+import android.app.Activity
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.graphics.Color
 import android.os.Build
 import android.os.Bundle
+import android.view.WindowManager
 import androidx.activity.ComponentActivity
 import androidx.activity.SystemBarStyle
 import androidx.activity.compose.BackHandler
@@ -14,8 +16,10 @@ import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.core.content.ContextCompat
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import com.example.notifications.VibeNotificationHelper
+import com.example.notifications.VibeSyncWorker
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.tween
@@ -235,6 +239,42 @@ fun VibeAppRoot(
     }
 
     val topRoute = backStack.lastOrNull()
+
+    LaunchedEffect(state.currentUserId, state.notificationsEnabled) {
+        if (state.currentUserId.isNotBlank()) {
+            if (state.notificationsEnabled) {
+                VibeSyncWorker.schedule(context)
+            } else {
+                VibeSyncWorker.cancel(context)
+            }
+        }
+    }
+
+    val shouldSecureScreen = when {
+        topRoute is AppRoute.ConversationDetail ->
+            state.conversations.firstOrNull { it.id == topRoute.conversationId }?.requiresScreenshotProtection == true
+        topRoute == null && activeTab == MainTab.Pulse &&
+            state.feedFilter.contains("After-Dark", ignoreCase = true) -> true
+        else -> false
+    }
+
+    DisposableEffect(shouldSecureScreen, context) {
+        val window = (context as? Activity)?.window
+        if (window != null) {
+            if (shouldSecureScreen) {
+                window.setFlags(
+                    WindowManager.LayoutParams.FLAG_SECURE,
+                    WindowManager.LayoutParams.FLAG_SECURE
+                )
+            } else {
+                window.clearFlags(WindowManager.LayoutParams.FLAG_SECURE)
+            }
+        }
+        onDispose {
+            window?.clearFlags(WindowManager.LayoutParams.FLAG_SECURE)
+        }
+    }
+
     val destination = when {
         !state.finishedOnboarding -> VibeDestination.Pulse
         else -> when (activeTab) {
@@ -285,7 +325,7 @@ fun VibeAppRoot(
                             color = MaterialTheme.colorScheme.error
                         )
                         VibeButton(
-                            label = "Retry Firestore sync",
+                            label = "Retry cloud sync",
                             variant = VibeButtonVariant.Primary,
                             onClick = { viewModel.seedWorkspaceIfNeeded() },
                             modifier = Modifier.fillMaxWidth()

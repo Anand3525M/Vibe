@@ -25,6 +25,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.pager.HorizontalPager
 import androidx.compose.foundation.pager.rememberPagerState
@@ -63,6 +64,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.example.data.AvatarTone
 import com.example.data.CampusInfo
+import com.example.data.IndianCollegesCatalog
 import com.example.data.SeedData
 import com.example.ui.VibeUiState
 import com.example.ui.VibeViewModel
@@ -93,12 +95,11 @@ fun OnboardingScreen(
         }
     }
 
-    val selectedCampus = remember(state.onboardingCampusId) {
-        SeedData.campusById(state.onboardingCampusId)
+    val selectedCampus = remember(state.onboardingCampusId, state.customCampuses) {
+        SeedData.campusById(state.onboardingCampusId, state.customCampuses)
     }
 
-    val canContinue = state.campusVerified &&
-        state.onboardingInterests.size >= 3 &&
+    val canContinue = state.onboardingInterests.size >= 3 &&
         state.onboardingName.trim().isNotEmpty()
 
     val initials = state.onboardingName.trim()
@@ -191,10 +192,12 @@ fun OnboardingScreen(
             ) { page ->
                 when (page) {
                     0 -> CampusSlide(
+                        allCampuses = state.allCampuses,
+                        selectedCityCluster = state.onboardingCityCluster,
                         selectedCampusId = state.onboardingCampusId,
-                        onSelectCampus = { id ->
-                            viewModel.selectCampus(id)
-                        }
+                        onSelectCityCluster = { viewModel.setOnboardingCityCluster(it) },
+                        onSelectCampus = { id -> viewModel.selectCampus(id) },
+                        onOpenAddCollege = { viewModel.setAddCollegeModalOpen(true) }
                     )
                     1 -> EmailVerificationSlide(
                         selectedCampus = selectedCampus,
@@ -220,22 +223,22 @@ fun OnboardingScreen(
                     3 -> AcademicMoodSlide(
                         year = state.onboardingYear,
                         major = state.onboardingMajor,
+                        intent = state.onboardingIntent,
                         lookingFor = state.onboardingLookingFor,
                         bio = state.onboardingBio,
                         fieldColors = fieldColors,
                         onYearChange = { viewModel.setOnboardingYear(it) },
                         onMajorChange = { viewModel.setOnboardingMajor(it) },
+                        onIntentChange = { viewModel.setOnboardingIntent(it) },
                         onLookingForChange = { viewModel.setOnboardingLookingFor(it) },
                         onBioChange = { viewModel.setOnboardingBio(it) }
                     )
                     else -> InterestsLaunchSlide(
+                        selectedCampus = selectedCampus,
                         selectedInterests = state.onboardingInterests,
                         campusVerified = state.campusVerified,
                         hasName = state.onboardingName.trim().isNotEmpty(),
                         onToggleInterest = { viewModel.toggleOnboardingInterest(it) },
-                        onJumpToVerify = {
-                            scope.launch { pagerState.animateScrollToPage(1) }
-                        },
                         onJumpToPersona = {
                             scope.launch { pagerState.animateScrollToPage(2) }
                         }
@@ -265,8 +268,8 @@ fun OnboardingScreen(
 
                 if (pagerState.currentPage < 4) {
                     val stepHint = when (pagerState.currentPage) {
-                        0 -> "Next: Verify email"
-                        1 -> if (state.campusVerified) "Next: Vibe persona" else "Next"
+                        0 -> "Next: City & Badge"
+                        1 -> if (state.campusVerified) "Next: Vibe persona" else "Continue via City Cluster"
                         2 -> "Next: Branch & mood"
                         else -> "Next: Interests"
                     }
@@ -282,7 +285,7 @@ fun OnboardingScreen(
                     )
                 } else {
                     VibeButton(
-                        label = if (canContinue) "Enter Campus Live" else "Pick 3+ & verify email",
+                        label = if (canContinue) "Enter Campus Live" else "Pick 3+ & add name",
                         icon = Icons.AutoMirrored.Rounded.ArrowForward,
                         enabled = canContinue,
                         onClick = { viewModel.completeOnboarding() },
@@ -298,33 +301,46 @@ fun OnboardingScreen(
 
 @Composable
 private fun CampusSlide(
+    allCampuses: List<CampusInfo>,
+    selectedCityCluster: String,
     selectedCampusId: String,
+    onSelectCityCluster: (String) -> Unit,
     onSelectCampus: (String) -> Unit,
+    onOpenAddCollege: () -> Unit,
 ) {
     val scheme = MaterialTheme.colorScheme
     var searchQuery by remember { mutableStateOf("") }
-    val filteredCampuses = remember(searchQuery) {
-        if (searchQuery.isBlank()) SeedData.CAMPUSES
-        else SeedData.CAMPUSES.filter {
-            it.name.contains(searchQuery, ignoreCase = true) ||
-            it.location.contains(searchQuery, ignoreCase = true) ||
-            it.domain.contains(searchQuery, ignoreCase = true)
+    val clusterFilters = remember {
+        listOf("All India") + IndianCollegesCatalog.CITY_CLUSTERS
+    }
+    val filteredCampuses = remember(allCampuses, searchQuery, selectedCityCluster) {
+        val q = searchQuery.trim()
+        allCampuses.filter { campus ->
+            val clusterOk = selectedCityCluster == "All India" ||
+                selectedCityCluster == "All India Campus Cluster" ||
+                campus.cityCluster.equals(selectedCityCluster, ignoreCase = true)
+            val queryOk = q.isBlank() ||
+                campus.name.contains(q, ignoreCase = true) ||
+                campus.location.contains(q, ignoreCase = true) ||
+                campus.cityCluster.contains(q, ignoreCase = true) ||
+                campus.domain.contains(q, ignoreCase = true)
+            clusterOk && queryOk
         }
     }
 
     Column(
         modifier = Modifier.fillMaxSize(),
-        verticalArrangement = Arrangement.spacedBy(12.dp)
+        verticalArrangement = Arrangement.spacedBy(10.dp)
     ) {
         Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
             Eyebrow("SLIDE 1 · PAN-INDIA CAMPUS DIRECTORY")
             Text(
-                text = "Pick your college or university.",
+                text = "Pick your college or city cluster.",
                 style = MaterialTheme.typography.headlineSmall,
                 color = scheme.onSurface
             )
             Text(
-                text = "Search across 500+ Indian institutions (IITs, NITs, IIMs, DU, BITS, State & Central universities).",
+                text = "1,000+ Indian institutions synced — or add your college in 5 seconds.",
                 style = MaterialTheme.typography.bodyMedium,
                 color = scheme.onSurfaceVariant
             )
@@ -333,13 +349,26 @@ private fun CampusSlide(
         OutlinedTextField(
             value = searchQuery,
             onValueChange = { searchQuery = it },
-            placeholder = { Text("Search college name, city, state...") },
+            placeholder = { Text("Search college name, city, state…") },
             singleLine = true,
             modifier = Modifier
                 .fillMaxWidth()
                 .testTag("campus_search_input"),
             shape = RoundedCornerShape(14.dp),
         )
+
+        LazyRow(
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            contentPadding = PaddingValues(vertical = 2.dp)
+        ) {
+            items(clusterFilters, key = { it }) { cluster ->
+                VibeChip(
+                    label = cluster,
+                    selected = selectedCityCluster == cluster,
+                    onClick = { onSelectCityCluster(cluster) }
+                )
+            }
+        }
 
         LazyColumn(
             modifier = Modifier.weight(1f),
@@ -388,10 +417,13 @@ private fun CampusSlide(
                                 maxLines = 1,
                                 overflow = TextOverflow.Ellipsis
                             )
+                            val domainSuffix = if (campus.domain.isNotBlank()) " · @${campus.domain}" else ""
                             Text(
-                                text = "${campus.location} · @${campus.domain}",
+                                text = "${campus.location} · ${campus.cityCluster}$domainSuffix",
                                 style = MaterialTheme.typography.labelMedium,
-                                color = if (selected) scheme.onPrimaryContainer.copy(alpha = 0.85f) else scheme.onSurfaceVariant
+                                color = if (selected) scheme.onPrimaryContainer.copy(alpha = 0.85f) else scheme.onSurfaceVariant,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
                             )
                         }
                         if (selected) {
@@ -404,6 +436,18 @@ private fun CampusSlide(
                         }
                     }
                 }
+            }
+
+            item(key = "add_custom_college_cta") {
+                VibeButton(
+                    label = "Can’t find your college? Add it",
+                    variant = VibeButtonVariant.Tonal,
+                    onClick = onOpenAddCollege,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(top = 4.dp)
+                        .testTag("open_add_college_button")
+                )
             }
         }
     }
@@ -426,17 +470,17 @@ private fun EmailVerificationSlide(
 
     Column(
         modifier = Modifier.fillMaxSize(),
-        verticalArrangement = Arrangement.spacedBy(14.dp)
+        verticalArrangement = Arrangement.spacedBy(12.dp)
     ) {
         Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-            Eyebrow("SLIDE 2 · CAMPUS GATE")
+            Eyebrow("SLIDE 2 · CITY CLUSTER + OPTIONAL BADGE")
             Text(
-                text = "Verify your student email.",
+                text = "Join instantly via City Cluster.",
                 style = MaterialTheme.typography.headlineSmall,
                 color = scheme.onSurface
             )
             Text(
-                text = "Supports .edu, .ac.in, and @coet.in domains. Never shown to peers.",
+                text = "Most Indian colleges don’t issue .edu emails — your ${selectedCampus.cityCluster} cluster is unlocked right away.",
                 style = MaterialTheme.typography.bodyMedium,
                 color = scheme.onSurfaceVariant
             )
@@ -444,9 +488,38 @@ private fun EmailVerificationSlide(
 
         GlassCard(
             modifier = Modifier.fillMaxWidth(),
+            contentPadding = PaddingValues(14.dp)
+        ) {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                Icon(
+                    imageVector = Icons.Outlined.CheckCircle,
+                    contentDescription = null,
+                    tint = vibeColors.seedLime,
+                    modifier = Modifier.size(20.dp)
+                )
+                Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                    Text(
+                        text = "${selectedCampus.cityCluster} Cluster · Enabled ✓",
+                        style = MaterialTheme.typography.titleMedium,
+                        color = vibeColors.seedLime
+                    )
+                    Text(
+                        text = "${selectedCampus.name} · No college email required to post, match, or chat.",
+                        style = MaterialTheme.typography.labelMedium,
+                        color = scheme.onSurfaceVariant
+                    )
+                }
+            }
+        }
+
+        GlassCard(
+            modifier = Modifier.fillMaxWidth(),
             contentPadding = PaddingValues(16.dp)
         ) {
-            Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                 if (googleMatched && verified) {
                     Surface(
                         shape = RoundedCornerShape(999.dp),
@@ -464,7 +537,7 @@ private fun EmailVerificationSlide(
                                 modifier = Modifier.size(16.dp)
                             )
                             Text(
-                                text = "Matched from your signed-in Google account",
+                                text = "Badge matched from your Google account",
                                 style = MaterialTheme.typography.labelMedium,
                                 color = scheme.onPrimaryContainer,
                                 fontWeight = FontWeight.SemiBold
@@ -484,7 +557,7 @@ private fun EmailVerificationSlide(
                         modifier = Modifier.size(18.dp)
                     )
                     Text(
-                        text = "${selectedCampus.name} (@${selectedCampus.domain})",
+                        text = "Optional: Verify College Badge (.ac.in · .edu.in · .edu)",
                         style = MaterialTheme.typography.labelLarge,
                         color = scheme.primary
                     )
@@ -493,7 +566,12 @@ private fun EmailVerificationSlide(
                 OutlinedTextField(
                     value = email,
                     onValueChange = onEmailChange,
-                    placeholder = { Text("you@${selectedCampus.domain}") },
+                    placeholder = {
+                        Text(
+                            if (selectedCampus.domain.isNotBlank()) "Optional: you@${selectedCampus.domain}"
+                            else "Optional: student@college.ac.in"
+                        )
+                    },
                     singleLine = true,
                     keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Email),
                     shape = RoundedCornerShape(18.dp),
@@ -503,11 +581,16 @@ private fun EmailVerificationSlide(
                         .testTag("onboarding_email_input")
                 )
 
+                val quickDomains = listOfNotNull(
+                    selectedCampus.domain.takeIf { it.isNotBlank() },
+                    "iitd.ac.in",
+                    "du.ac.in"
+                ).distinct()
                 FlowRow(
                     horizontalArrangement = Arrangement.spacedBy(8.dp),
                     verticalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
-                    listOf(selectedCampus.domain, "iitb.ac.in", "coet.in").distinct().forEach { domain ->
+                    quickDomains.forEach { domain ->
                         VibeChip(
                             label = "@$domain",
                             selected = email.endsWith("@$domain", ignoreCase = true),
@@ -519,26 +602,9 @@ private fun EmailVerificationSlide(
                     }
                 }
 
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(8.dp)
-                ) {
-                    Icon(
-                        imageVector = Icons.Outlined.CheckCircle,
-                        contentDescription = null,
-                        tint = if (verified) vibeColors.seedLime else scheme.onSurfaceVariant,
-                        modifier = Modifier.size(18.dp)
-                    )
-                    Text(
-                        text = if (verified) "Verified! Your campus email stays private." else "Tap Verify once your campus domain looks right.",
-                        style = MaterialTheme.typography.labelMedium,
-                        color = if (verified) vibeColors.seedLime else scheme.onSurfaceVariant
-                    )
-                }
-
                 VibeButton(
-                    label = if (checking) "Checking…" else if (verified) "Verified (.edu / .ac.in / @coet.in)" else "Verify campus email",
-                    variant = if (verified) VibeButtonVariant.Tonal else VibeButtonVariant.Primary,
+                    label = if (checking) "Checking…" else if (verified) "Verified College Badge ✓" else "Verify Badge (Optional)",
+                    variant = if (verified) VibeButtonVariant.Tonal else VibeButtonVariant.Outline,
                     enabled = !checking,
                     onClick = onVerify,
                     modifier = Modifier
@@ -705,27 +771,46 @@ private fun PersonaStudioSlide(
 private fun AcademicMoodSlide(
     year: String,
     major: String,
+    intent: String,
     lookingFor: String,
     bio: String,
     fieldColors: TextFieldColors,
     onYearChange: (String) -> Unit,
     onMajorChange: (String) -> Unit,
+    onIntentChange: (String) -> Unit,
     onLookingForChange: (String) -> Unit,
     onBioChange: (String) -> Unit,
 ) {
     val scheme = MaterialTheme.colorScheme
+    val intentChoices = remember { SeedData.INTENT_OPTIONS.filter { it != "All" } }
 
     Column(
         modifier = Modifier.fillMaxSize(),
         verticalArrangement = Arrangement.spacedBy(10.dp)
     ) {
         Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-            Eyebrow("SLIDE 4 · CONTEXT")
+            Eyebrow("SLIDE 4 · INTENT & CONTEXT")
             Text(
                 text = "Quick campus snapshot.",
                 style = MaterialTheme.typography.headlineSmall,
                 color = scheme.onSurface
             )
+        }
+
+        Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+            Text("Primary Vibe intent", style = MaterialTheme.typography.labelLarge, color = scheme.onSurface)
+            FlowRow(
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                verticalArrangement = Arrangement.spacedBy(6.dp)
+            ) {
+                intentChoices.forEach { option ->
+                    VibeChip(
+                        label = option,
+                        selected = intent.equals(option, ignoreCase = true),
+                        onClick = { onIntentChange(option) }
+                    )
+                }
+            }
         }
 
         Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
@@ -759,7 +844,7 @@ private fun AcademicMoodSlide(
                 horizontalArrangement = Arrangement.spacedBy(6.dp),
                 verticalArrangement = Arrangement.spacedBy(6.dp)
             ) {
-                SeedData.MAJOR_SUGGESTIONS.take(4).forEach { suggestion ->
+                SeedData.MAJOR_SUGGESTIONS.take(3).forEach { suggestion ->
                     VibeChip(
                         label = suggestion,
                         selected = major.equals(suggestion, ignoreCase = true),
@@ -769,32 +854,17 @@ private fun AcademicMoodSlide(
             }
         }
 
-        Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-            Text("What are you looking for?", style = MaterialTheme.typography.labelLarge, color = scheme.onSurface)
-            OutlinedTextField(
-                value = lookingFor,
-                onValueChange = { onLookingForChange(it.take(160)) },
-                placeholder = { Text("Study partners, build crew, coffee walks") },
-                singleLine = true,
-                shape = RoundedCornerShape(18.dp),
-                colors = fieldColors,
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .testTag("onboarding_looking_for_input")
-            )
-            FlowRow(
-                horizontalArrangement = Arrangement.spacedBy(6.dp),
-                verticalArrangement = Arrangement.spacedBy(6.dp)
-            ) {
-                SeedData.LOOKING_FOR_SUGGESTIONS.take(3).forEach { mood ->
-                    VibeChip(
-                        label = mood,
-                        selected = lookingFor.equals(mood, ignoreCase = true),
-                        onClick = { onLookingForChange(mood) }
-                    )
-                }
-            }
-        }
+        OutlinedTextField(
+            value = lookingFor,
+            onValueChange = { onLookingForChange(it.take(160)) },
+            placeholder = { Text("Looking for: chai walks, startups, blind match…") },
+            singleLine = true,
+            shape = RoundedCornerShape(18.dp),
+            colors = fieldColors,
+            modifier = Modifier
+                .fillMaxWidth()
+                .testTag("onboarding_looking_for_input")
+        )
 
         OutlinedTextField(
             value = bio,
@@ -811,11 +881,11 @@ private fun AcademicMoodSlide(
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun InterestsLaunchSlide(
+    selectedCampus: CampusInfo,
     selectedInterests: Set<String>,
     campusVerified: Boolean,
     hasName: Boolean,
     onToggleInterest: (String) -> Unit,
-    onJumpToVerify: () -> Unit,
     onJumpToPersona: () -> Unit,
 ) {
     val scheme = MaterialTheme.colorScheme
@@ -852,7 +922,7 @@ private fun InterestsLaunchSlide(
                 }
             }
             Text(
-                text = "Used to rank shared campus Vibes, Hubs, and Discover matches.",
+                text = "Used to rank shared campus Vibes, Hubs, and Blind Match compatibility.",
                 style = MaterialTheme.typography.bodyMedium,
                 color = scheme.onSurfaceVariant
             )
@@ -877,31 +947,29 @@ private fun InterestsLaunchSlide(
             }
         }
 
-        if (!campusVerified || !hasName) {
+        if (!hasName) {
             GlassCard(
                 modifier = Modifier.fillMaxWidth(),
                 contentPadding = PaddingValues(12.dp)
             ) {
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     Text(
-                        text = when {
-                            !campusVerified -> "Campus email verification in Slide 2 is required before entering."
-                            else -> "Add a display name in Slide 3 before entering."
-                        },
+                        text = "Add a display name in Slide 3 before entering.",
                         style = MaterialTheme.typography.labelMedium,
                         color = scheme.error
                     )
                     VibeButton(
-                        label = if (!campusVerified) "Go to email check (Slide 2)" else "Go to display name (Slide 3)",
+                        label = "Go to display name (Slide 3)",
                         variant = VibeButtonVariant.Tonal,
-                        onClick = { if (!campusVerified) onJumpToVerify() else onJumpToPersona() },
+                        onClick = onJumpToPersona,
                         modifier = Modifier.fillMaxWidth()
                     )
                 }
             }
         } else {
+            val badgeNote = if (campusVerified) "Verified College Badge" else "${selectedCampus.cityCluster} Cluster"
             Text(
-                text = "All set! Your email remains strictly private in your account.",
+                text = "All set for ${selectedCampus.name} ($badgeNote). Your email stays private.",
                 style = MaterialTheme.typography.labelMedium,
                 color = vibeColors.seedLime,
                 fontWeight = FontWeight.Medium

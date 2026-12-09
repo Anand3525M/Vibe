@@ -63,6 +63,8 @@ fun InboxScreen(
     val requestsList = remember(visibleConversations) {
         visibleConversations.filter { !it.accepted }
     }
+    val anonRequests = state.pendingAnonRequests
+    val totalRequestsBadge = requestsList.size + anonRequests.size
     val activeList = if (state.inboxMode == "Requests") requestsList else messagesList
 
     Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.TopCenter) {
@@ -81,18 +83,10 @@ fun InboxScreen(
                     action = {
                         VibeIconButton(
                             icon = Icons.Outlined.EditNote,
-                            contentDescription = "New message request",
+                            contentDescription = "Pick a student to message",
                             accent = true,
-                            onClick = {
-                                val id = viewModel.startOrOpenConversation(
-                                    context = "From Campus Inbox · saying hello",
-                                    anonymous = true,
-                                    alias = "Campus Comet",
-                                    accepted = false,
-                                    notifyMessage = "Created a new masked message request."
-                                )
-                                if (id != null) onOpenConversation(id)
-                            }
+                            onClick = { viewModel.setInboxPickerOpen(true) },
+                            modifier = Modifier.testTag("inbox_compose_button")
                         )
                     }
                 )
@@ -128,7 +122,7 @@ fun InboxScreen(
                                         style = MaterialTheme.typography.labelLarge,
                                         color = if (selected) scheme.onPrimaryContainer else scheme.onSurfaceVariant
                                     )
-                                    if (mode == "Requests" && requestsList.isNotEmpty()) {
+                                    if (mode == "Requests" && totalRequestsBadge > 0) {
                                         Box(
                                             modifier = Modifier
                                                 .size(22.dp)
@@ -137,7 +131,7 @@ fun InboxScreen(
                                             contentAlignment = Alignment.Center
                                         ) {
                                             Text(
-                                                text = "${requestsList.size}",
+                                                text = "$totalRequestsBadge",
                                                 style = MaterialTheme.typography.labelMedium,
                                                 color = scheme.onPrimary
                                             )
@@ -176,23 +170,56 @@ fun InboxScreen(
                             modifier = Modifier.weight(1f)
                         )
                         VibeChip(
-                            label = "New request",
+                            label = "Pick student",
                             icon = Icons.Rounded.Add,
-                            onClick = {
-                                val id = viewModel.startOrOpenConversation(
-                                    context = "Campus hello · shared interests",
-                                    anonymous = true,
-                                    alias = "Starlight Notes",
-                                    accepted = false
-                                )
-                                if (id != null) onOpenConversation(id)
-                            }
+                            onClick = { viewModel.setInboxPickerOpen(true) },
+                            modifier = Modifier.testTag("inbox_new_request_button")
                         )
                     }
                 }
             }
 
-            if (activeList.isEmpty()) {
+            if (state.inboxMode == "Requests" && anonRequests.isNotEmpty()) {
+                items(anonRequests, key = { "anon_req_${it.id}" }) { req ->
+                    GlassCard(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 16.dp)
+                            .testTag("anon_request_card_${req.id}")
+                    ) {
+                        Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                            Text(
+                                text = "Anonymous post reply · ${req.senderAlias}",
+                                style = MaterialTheme.typography.titleMedium,
+                                color = scheme.onSurface
+                            )
+                            Text(
+                                text = req.context,
+                                style = MaterialTheme.typography.bodyMedium,
+                                color = scheme.onSurfaceVariant
+                            )
+                            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                VibeButton(
+                                    label = "Accept",
+                                    onClick = {
+                                        viewModel.acceptAnonDmRequest(req)
+                                        onOpenConversation(req.conversationId)
+                                    },
+                                    modifier = Modifier.weight(1f)
+                                )
+                                VibeButton(
+                                    label = "Decline",
+                                    variant = VibeButtonVariant.Outline,
+                                    onClick = { viewModel.declineAnonDmRequest(req) },
+                                    modifier = Modifier.weight(1f)
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+
+            if (activeList.isEmpty() && !(state.inboxMode == "Requests" && anonRequests.isNotEmpty())) {
                 item(key = "empty_inbox") {
                     GlassCard(
                         modifier = Modifier
@@ -206,7 +233,7 @@ fun InboxScreen(
                                 color = scheme.onSurface
                             )
                             Text(
-                                text = "Tap “Say hi” on a Pulse post or “Request connection” in Discover to start with shared context.",
+                                text = "Tap “Pick student” above, “Say hi” on Pulse, or “Request connection” in Discover.",
                                 style = MaterialTheme.typography.bodyMedium,
                                 color = scheme.onSurfaceVariant
                             )

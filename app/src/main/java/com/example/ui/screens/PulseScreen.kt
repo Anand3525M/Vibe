@@ -8,6 +8,7 @@ import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.togetherWith
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -21,6 +22,7 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -41,6 +43,8 @@ import androidx.compose.material.icons.outlined.FavoriteBorder
 import androidx.compose.material.icons.outlined.MarkChatUnread
 import androidx.compose.material.icons.outlined.MoreHoriz
 import androidx.compose.material.icons.outlined.PlayCircle
+import androidx.compose.material.icons.outlined.Shield
+import androidx.compose.material.icons.outlined.Visibility
 import androidx.compose.material.icons.outlined.VisibilityOff
 import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.Favorite
@@ -58,6 +62,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.blur
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
@@ -66,6 +71,7 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
@@ -74,7 +80,9 @@ import androidx.compose.ui.window.DialogProperties
 import coil.compose.AsyncImage
 import com.example.R
 import com.example.data.CampusVibe
+import com.example.data.ContentSafetyGuard
 import com.example.data.SeedData
+import com.example.data.SensitivityLevel
 import com.example.data.VibePost
 import com.example.ui.SafetyTarget
 import com.example.ui.VibeUiState
@@ -120,9 +128,12 @@ fun PulseScreen(
             }
             "Confessions" -> state.visiblePosts.filter { it.tag.contains("confess", ignoreCase = true) || it.anonymous }
             "Meetups" -> state.visiblePosts.filter {
-                it.media != null || it.hasAttachableMedia ||
-                    it.tag.contains("study", ignoreCase = true) ||
-                    it.tag.contains("design", ignoreCase = true)
+                !it.isAfterDark && (
+                    it.media != null || it.hasAttachableMedia ||
+                        it.tag.contains("meetup", ignoreCase = true) ||
+                        it.tag.contains("study", ignoreCase = true) ||
+                        it.tag.contains("design", ignoreCase = true)
+                    )
             }
             else -> state.visiblePosts.filter { it.tag.equals(state.feedFilter, ignoreCase = true) }
         }
@@ -182,6 +193,36 @@ fun PulseScreen(
                             onClick = { viewModel.setFeedFilter(filter) },
                             modifier = Modifier.testTag("feed_filter_${filter.lowercase().replace(" ", "_")}")
                         )
+                    }
+                }
+            }
+
+            if (state.feedFilter.contains("After-Dark", ignoreCase = true)) {
+                item(key = "after_dark_shield_banner") {
+                    GlassCard(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 16.dp),
+                        shape = RoundedCornerShape(18.dp),
+                        contentPadding = PaddingValues(horizontal = 14.dp, vertical = 10.dp)
+                    ) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(10.dp)
+                        ) {
+                            Icon(
+                                imageVector = Icons.Outlined.Shield,
+                                contentDescription = "Screenshot protection active",
+                                tint = scheme.primary,
+                                modifier = Modifier.size(18.dp)
+                            )
+                            Text(
+                                text = "After-Dark shield active · Screenshots blocked & sensitive posts blurred by default.",
+                                style = MaterialTheme.typography.labelMedium,
+                                color = scheme.onSurfaceVariant,
+                                modifier = Modifier.weight(1f)
+                            )
+                        }
                     }
                 }
             }
@@ -335,15 +376,19 @@ fun PulseScreen(
                     PostCard(
                         post = post,
                         voted = state.isPostVoted(post),
+                        shouldBlur = state.shouldShowBlurred(post),
                         mediaUrls = state.mediaUrls,
                         onEnsureMediaUrl = { viewModel.ensureTelegramMediaUrl(it) },
+                        onRefreshMediaUrl = { viewModel.refreshTelegramMediaUrl(it) },
+                        onReveal = { viewModel.revealPostForSession(post.id) },
+                        onHideSensitive = { viewModel.hidePostForSession(post.id) },
                         onVote = { viewModel.toggleVote(post.id) },
                         onOpen = { onOpenPost(post.id) },
                         onProfile = {
                             if (post.anonymous) {
                                 viewModel.notify("Masked identities stay separate from student profiles.")
                             } else {
-                                onOpenProfile(post.authorId)
+                                onOpenProfile(SeedData.resolveSeededAuthor(post)?.id ?: post.authorId)
                             }
                         },
                         onMessage = {
@@ -464,10 +509,13 @@ fun CampusPostMedia(
     post: VibePost,
     mediaUrls: Map<String, String>,
     onEnsureMediaUrl: (String?) -> Unit,
+    onRefreshMediaUrl: (String?) -> Unit = {},
     heightDp: Int = 184,
 ) {
     val scheme = MaterialTheme.colorScheme
     var videoDialogUrl by remember { mutableStateOf<String?>(null) }
+    var retriedMain by remember(post.telegramFileId) { mutableStateOf(false) }
+    var retriedThumb by remember(post.telegramThumbFileId) { mutableStateOf(false) }
 
     LaunchedEffect(post.telegramFileId, post.telegramThumbFileId) {
         if (!post.telegramFileId.isNullOrBlank()) {
@@ -503,6 +551,12 @@ fun CampusPostMedia(
                         model = resolvedThumbUrl,
                         contentDescription = "Campus video thumbnail",
                         contentScale = ContentScale.Crop,
+                        onError = {
+                            if (!retriedThumb && !post.telegramThumbFileId.isNullOrBlank()) {
+                                retriedThumb = true
+                                onRefreshMediaUrl(post.telegramThumbFileId)
+                            }
+                        },
                         modifier = Modifier.fillMaxSize()
                     )
                 }
@@ -558,6 +612,12 @@ fun CampusPostMedia(
                         model = Uri.parse(resolvedMainUrl),
                         contentDescription = "Attached campus photo",
                         contentScale = ContentScale.Crop,
+                        onError = {
+                            if (!retriedMain && !post.telegramFileId.isNullOrBlank()) {
+                                retriedMain = true
+                                onRefreshMediaUrl(post.telegramFileId)
+                            }
+                        },
                         modifier = Modifier.fillMaxSize()
                     )
                 } else {
@@ -665,11 +725,126 @@ fun CampusPostMedia(
 }
 
 @Composable
+fun SensitivityOverlayBox(
+    postId: String,
+    sensitivity: SensitivityLevel,
+    shouldBlur: Boolean,
+    onReveal: () -> Unit,
+    onOpen: () -> Unit,
+    content: @Composable () -> Unit,
+) {
+    val scheme = MaterialTheme.colorScheme
+    if (!shouldBlur) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .clip(RoundedCornerShape(16.dp))
+                .clickable(onClick = onOpen),
+            verticalArrangement = Arrangement.spacedBy(12.dp)
+        ) {
+            content()
+        }
+        return
+    }
+
+    Box(
+        modifier = Modifier
+            .fillMaxWidth()
+            .heightIn(min = 196.dp)
+            .clip(RoundedCornerShape(18.dp))
+            .background(scheme.surfaceContainerHigh)
+            .border(1.dp, scheme.outlineVariant, RoundedCornerShape(18.dp)),
+        contentAlignment = Alignment.Center
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(12.dp)
+                .blur(20.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp)
+        ) {
+            content()
+        }
+        Box(
+            modifier = Modifier
+                .matchParentSize()
+                .background(scheme.surfaceContainerLowest.copy(alpha = 0.80f))
+        )
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 18.dp, vertical = 20.dp),
+            horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+            Surface(
+                shape = RoundedCornerShape(999.dp),
+                color = scheme.primaryContainer,
+            ) {
+                Text(
+                    text = sensitivity.badgeLabel.ifBlank { "Sensitive" },
+                    style = MaterialTheme.typography.labelMedium,
+                    color = scheme.onPrimaryContainer,
+                    fontWeight = FontWeight.Bold,
+                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)
+                )
+            }
+            Text(
+                text = sensitivity.overlayTitle.ifBlank { "Content warning" },
+                style = MaterialTheme.typography.titleMedium,
+                color = scheme.onSurface,
+                textAlign = TextAlign.Center
+            )
+            if (sensitivity.overlaySubtitle.isNotBlank()) {
+                Text(
+                    text = sensitivity.overlaySubtitle,
+                    style = MaterialTheme.typography.labelMedium,
+                    color = scheme.onSurfaceVariant,
+                    textAlign = TextAlign.Center
+                )
+            }
+            Surface(
+                shape = RoundedCornerShape(999.dp),
+                color = scheme.surfaceContainerHigh,
+                border = BorderStroke(1.dp, scheme.primary),
+                modifier = Modifier
+                    .clip(RoundedCornerShape(999.dp))
+                    .clickable(onClick = onReveal)
+                    .testTag("reveal_post_$postId")
+            ) {
+                Row(
+                    modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    Icon(
+                        imageVector = Icons.Outlined.Visibility,
+                        contentDescription = "View sensitive post",
+                        tint = scheme.primary,
+                        modifier = Modifier.size(16.dp)
+                    )
+                    Text(
+                        text = "View",
+                        style = MaterialTheme.typography.labelLarge,
+                        color = scheme.primary,
+                        fontWeight = FontWeight.Bold
+                    )
+                }
+            }
+        }
+    }
+}
+
+@Composable
 fun PostCard(
     post: VibePost,
     voted: Boolean,
+    shouldBlur: Boolean = false,
     mediaUrls: Map<String, String> = emptyMap(),
     onEnsureMediaUrl: (String?) -> Unit = {},
+    onRefreshMediaUrl: (String?) -> Unit = {},
+    onReveal: () -> Unit = {},
+    onHideSensitive: () -> Unit = {},
     onVote: () -> Unit,
     onOpen: () -> Unit,
     onProfile: () -> Unit,
@@ -678,8 +853,11 @@ fun PostCard(
     modifier: Modifier = Modifier,
 ) {
     val scheme = MaterialTheme.colorScheme
-    val totalComments = remember(post.comments) {
-        post.comments.sumOf { 1 + it.replies.size }
+    val totalComments = remember(post.comments, post.commentCount) {
+        post.resolvedCommentCount()
+    }
+    val effectiveSensitivity = remember(post.sensitivityLevel, post.tag) {
+        ContentSafetyGuard.resolveSensitivity(post.sensitivity, post.tag)
     }
     val displayVotes = post.upvotes
     val timeLabel = remember(post.id, post.createdAtMillis, post.time) {
@@ -742,19 +920,40 @@ fun PostCard(
                         )
                     }
                 }
-                VibeIconButton(
-                    icon = Icons.Outlined.MoreHoriz,
-                    contentDescription = "Post safety actions",
-                    onClick = onSafety
-                )
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    if (effectiveSensitivity.requiresBlur && !shouldBlur) {
+                        Surface(
+                            shape = RoundedCornerShape(999.dp),
+                            color = scheme.surfaceContainerHigh,
+                            modifier = Modifier
+                                .clip(RoundedCornerShape(999.dp))
+                                .clickable(onClick = onHideSensitive)
+                        ) {
+                            Text(
+                                text = "${effectiveSensitivity.badgeLabel} · Hide",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = scheme.onSurfaceVariant,
+                                modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
+                            )
+                        }
+                    }
+                    VibeIconButton(
+                        icon = Icons.Outlined.MoreHoriz,
+                        contentDescription = "Post safety actions",
+                        onClick = onSafety
+                    )
+                }
             }
 
-            Column(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .clip(RoundedCornerShape(16.dp))
-                    .clickable(onClick = onOpen),
-                verticalArrangement = Arrangement.spacedBy(12.dp)
+            SensitivityOverlayBox(
+                postId = post.id,
+                sensitivity = effectiveSensitivity,
+                shouldBlur = shouldBlur,
+                onReveal = onReveal,
+                onOpen = onOpen,
             ) {
                 Text(
                     text = post.body,
@@ -766,6 +965,7 @@ fun PostCard(
                     post = post,
                     mediaUrls = mediaUrls,
                     onEnsureMediaUrl = onEnsureMediaUrl,
+                    onRefreshMediaUrl = onRefreshMediaUrl,
                     heightDp = 176
                 )
             }
