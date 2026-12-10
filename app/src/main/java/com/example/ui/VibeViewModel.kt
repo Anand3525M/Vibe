@@ -622,7 +622,9 @@ class VibeViewModel(
         val privatePosts = (personal.privatePosts as? UiState.Success)?.data ?: emptyList()
         val customCampuses = (personal.customCampuses as? UiState.Success)?.data ?: emptyList()
 
-        checkNotificationDeltas(conversations, posts, persisted)
+        runCatching {
+            checkNotificationDeltas(conversations, posts, persisted)
+        }
 
         val firstError = tr.seedError
             ?: (workspaceState as? UiState.Error)?.message
