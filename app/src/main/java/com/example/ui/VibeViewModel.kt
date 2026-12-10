@@ -294,19 +294,6 @@ class VibeViewModel(
     private var initialPostsLoaded = false
     private var onboardingDraftTouched = false
 
-    init {
-        seedWorkspaceIfNeeded()
-        checkAdminClaim()
-        viewModelScope.launch {
-            appStateFlow.collect { state ->
-                val persisted = (state as? UiState.Success)?.data ?: return@collect
-                if (!onboardingDraftTouched) {
-                    hydrateOnboardingDrafts(persisted.campusId, persisted.cityCluster, persisted.profile)
-                }
-            }
-        }
-    }
-
     private fun hydrateOnboardingDrafts(campusId: String, cityCluster: String, savedProfile: StudentProfile) {
         val resolvedCampusId = campusId.ifBlank { "iitd" }
         val campus = SeedData.campusById(resolvedCampusId, uiState.value.customCampuses)
@@ -715,6 +702,20 @@ class VibeViewModel(
         started = SharingStarted.WhileSubscribed(5_000),
         initialValue = VibeUiState(currentUserId = currentUserId)
     )
+
+    // These jobs access appStateFlow and uiState, so start them only after both are initialized.
+    init {
+        seedWorkspaceIfNeeded()
+        checkAdminClaim()
+        viewModelScope.launch {
+            appStateFlow.collect { state ->
+                val persisted = (state as? UiState.Success)?.data ?: return@collect
+                if (!onboardingDraftTouched) {
+                    hydrateOnboardingDrafts(persisted.campusId, persisted.cityCluster, persisted.profile)
+                }
+            }
+        }
+    }
 
     fun notify(message: String) {
         val stamp = System.currentTimeMillis()
